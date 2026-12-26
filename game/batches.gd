@@ -4,7 +4,8 @@ extends Node3D
 const Sim := preload("res://game/simulation.gd")
 const Models := preload("res://art/models.gd")
 const BOLT := preload("res://game/projectile.gdshader")
-const RESERVE := {"rock":48, "shard":96, "spike":48, "gem":256, "elite":2, "rounds":64}
+const RESERVE := {"rock":48, "shard":96, "spike":48, "gem":256, "elite":2, "rounds":64,
+	"points":32, "upgrade":10, "nuke":8, "shield":4, "halos":48}
 
 class Batch:
 	var mesh := MultiMesh.new()
@@ -34,12 +35,12 @@ func build(models: Models) -> void:
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
 		mm.use_custom_data = true
-		if kind == "rounds":
+		if kind == "rounds" or kind == "halos":
 			mm.mesh = QuadMesh.new()
-			var projectile := ShaderMaterial.new()
-			projectile.shader = BOLT
-			projectile.render_priority = 3
-			node.material_override = projectile
+			var material := ShaderMaterial.new()
+			material.shader = BOLT if kind == "rounds" else preload("res://game/halo.gdshader")
+			material.render_priority = 3 if kind == "rounds" else 1
+			node.material_override = material
 		else:
 			mm.mesh = models.mesh_for(kind)
 			node.material_override = paint
@@ -64,7 +65,17 @@ func finish() -> void:
 		row.mesh.visible_instance_count = row.used
 
 func put_body(b: Sim.Body, pose: Transform3D, charge: float) -> void:
-	_all[b.kind].put(pose,Color(b.flash*.86,charge,0.))
+	var kind := b.reward if b.kind == "drop" else b.kind
+	var electric := .78+.22*sin(b.age*8.) if b.glowing else 0.
+	_all[kind].put(pose,Color(b.flash*.86,charge,electric))
+
+func put_halo(b: Sim.Body, pos: Vector3, eye: Vector3, radius: float) -> void:
+	var facing := Basis.looking_at(eye-pos, Vector3.UP, true)
+	var tint: Color = Models.PLASMA if b.glowing else Models.REWARD_COLORS[b.reward]
+	var scale := Vector3.ONE * 4.4 * radius
+	# Two half ranges encode electric filaments or a simple reward halo.
+	tint.a = (.5 if b.glowing else 0.) + .5*fposmod(b.age*.38+b.uid*.17,1.)
+	_all.halos.put(Transform3D(facing.scaled(scale),pos),tint)
 
 func put_round(b: Sim.Body, facing: Basis, radius: float, cam_pos: Vector3) -> void:
 	var enemy := b.kind == "enemy_bullet"

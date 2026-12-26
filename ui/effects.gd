@@ -10,6 +10,7 @@ const CYAN := Color("2ee4ff")
 const DURATIONS := {
 	"hit": .17, "impact": .32, "break": .71, "gem": .64, "dash": Sim.DASH_TIME + .2,
 	"bomb": .73, "death": .81, "barrage": .32, "ready": .29,
+	"upgrade": .97, "points": .92, "nuke": .97, "shield": .97, "shield_break": .6,
 }
 
 class Burst:
@@ -116,9 +117,14 @@ func _draw() -> void:
 		_indices.clear()
 	if run.invulnerable > 0.:
 		_shield()
-	for e in _bursts:
+	var row := 0
+	for i in range(_bursts.size()-1,-1,-1):
+		var e := _bursts[i]
 		if e.kind == "break" or e.kind == "gem":
 			_reward(e)
+		elif REWARD_COLORS.has(e.kind):
+			_pickup_label(e,row)
+			row += 1
 	if _muzzle > .001 and not run.over and run.dash_left <= 0.:
 		var h := run.heading
 		var radius := 15.*sqrt(_muzzle/.083)
@@ -156,6 +162,9 @@ func _warning(b: Sim.Body, p: Vector2, radius: float) -> void:
 	r *= 1.+.18*(1.-smoothstep(0.,.15,b.age))
 	var hue := PLASMA if b.kind == "elite" else (PINK if b.kind == "spike" else ORANGE)
 	var light := Color("91faff") if b.kind == "elite" else (Color("ffb6ce") if b.kind == "spike" else Color("ffe569"))
+	if b.glowing:
+		hue = Color("ce70ff")
+		light = Color("fff3ff")
 	var path := PackedVector2Array()
 	var meter := PackedVector2Array()
 	var ratio := 6.*left/Sim.WARNING_TIME
@@ -194,6 +203,19 @@ func _warning(b: Sim.Body, p: Vector2, radius: float) -> void:
 			var c := ellipse*(d*(r+6.+10.*left))
 			draw_colored_polygon(PackedVector2Array([c,c+8.*d+6.*t,c+8.*d-6.*t]),light)
 
+func _pickup_label(e: Burst, row: int) -> void:
+	var t := e.age / e.duration
+	var alpha := 1.-smoothstep(.64,1.,t)
+	var words := ""
+	match e.kind:
+		"points": words = "+%d" % e.value
+		"upgrade": words = "散弹 Lv.%d" % e.value
+		"shield": words = "护盾 +1"
+		"nuke": words = "核弹 +1"
+	var tint: Color = REWARD_COLORS[e.kind]
+	var q := _center - Vector2(0.,72.+30.*row+34.*sqrt(t))
+	txt(q,words,24,Color(tint,alpha),.5,6)
+
 func _reward(e: Burst) -> void:
 	var t := e.age / e.duration
 	var alpha := 1.-smoothstep(.62,1.,t)
@@ -209,7 +231,18 @@ func _reward(e: Burst) -> void:
 
 func _draw_burst(e: Burst) -> void:
 	var t := e.age / e.duration
+	if REWARD_COLORS.has(e.kind):
+		var tint: Color = REWARD_COLORS[e.kind]
+		if t < .62:
+			var u := t/.62
+			arc(_center,24.+39.*sqrt(u),1.,Color(tint,.85*(1.-u)),3.)
+			_spray(_center,u,76.,10,e.phase,tint)
+		return
 	match e.kind:
+		"shield_break":
+			arc(_center,47.+68.*sqrt(t),1.,Color(SKY,1.-t),5.)
+			_spray(_center,t,141.,16,e.phase,CYAN)
+			return
 		"dash":
 			_dash(e)
 			return

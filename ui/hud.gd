@@ -162,20 +162,27 @@ func _overlay(r: Rect2, title: String, close := true) -> void:
 		_round_button(r.position+Vector2(r.size.x-42,42),"back","close",18.)
 
 func _manual() -> void:
-	_overlay(Rect2(288,76,704,554),"操作说明")
+	_overlay(Rect2(274,32,732,646),"操作说明")
 	var table := [
 		["WASD","绕星球移动"], ["鼠标","瞄准方向"], ["左键","按住连续开火"],
 		["右键","引爆范围核弹"], ["空格","锁定方向冲刺"], ["B","打开补给站"],
 		["Esc","暂停或继续"], ["F11","切换全屏"]]
 	for i in table.size():
-		var p := Vector2(389+(i%2)*311,214+floori(i*.5)*56)
+		var p := Vector2(389+(i%2)*311,162+floori(i*.5)*53)
 		box(Rect2(p-Vector2(51,20),Vector2(102,40)),BLUE,12,BORD,2)
 		txt(p,table[i][0],20,MINT,.5,0,counter if i in [0,5,6,7] else strong)
 		txt(p+Vector2(70,0),table[i][1],21,MILK,0.)
-	ln(Vector2(342,427),Vector2(938,427),Color("364478"))
-	txt(Vector2(640,464),"击碎陨石，再击碎小块。靠近晶石就能收集。",21,ICE)
-	txt(Vector2(640,502),"冲刺能撞碎敌人、抵消紫色弹幕，无法转向或射击。",21,ICE)
-	_button(Rect2(523,547,234,49),"home","知道了","",true,24)
+	ln(Vector2(330,364),Vector2(950,364),Color("415580"))
+	txt(Vector2(640,396),"击碎小陨石后，飞近晶石即可收集。冲刺可撞碎敌人、抵消弹幕。",19,ICE)
+	box(Rect2(310,426,660,148),Color("101b40"),21)
+	txt(Vector2(640,453),"击碎紫光陨石必掉一枚徽章，本局内一直保留到拾取。",20,Color("efcbff"))
+	for i in 4:
+		var p := Vector2(430+(i%2)*303,498+floori(i*.5)*46)
+		var kind: String = ["points","upgrade","nuke","shield"][i]
+		var caption: String = ["得分 +%d"%Sim.POINTS_BONUS,"散弹升一级","核弹 +1","破盾免伤并自动核爆"][i]
+		reward_icon(p+Vector2(-33,0),kind,14.)
+		txt(p,caption,19,REWARD_COLORS[kind],0.)
+	_button(Rect2(523,598,234,49),"home","知道了","",true,24)
 
 func _shop(run: Sim) -> void:
 	var prep: bool = game.screen == game.Screen.EQUIP
@@ -229,13 +236,16 @@ func _shop(run: Sim) -> void:
 			gem(mid+Vector2(7,0),11.)
 			txt(mid+Vector2(46,0),str(cost),21,fg,.5,0,counter)
 	var tip := "装备本局有效，剩余晶石会保留到下一局"
-	if _hover == "gun":
-		if run.level < 5:
-			tip = "下一级齐射 %d 发，达到 6 发后继续升级会提高伤害" % (run.pellets()+1)
-		elif run.level < 10:
-			tip = "下一级每发伤害提升至 %d，最高 10 级" % (run.damage()+1)
-		else:
-			tip = "散弹已满级   ·   每发伤害 6"
+	if _hover == "gun" and run.level < Sim.FULL_SPREAD_LEVEL:
+		tip = "下一级齐射 %d 发，%d 级起提升伤害、射速和弹速" % [run.pellets()+1, Sim.FULL_SPREAD_LEVEL+1]
+	elif _hover == "gun" or run.bonus_levels() > 0:
+		var preview := _hover == "gun" and run.level < Sim.MAX_LEVEL
+		var ranks := run.bonus_levels() + int(preview)
+		var label := "升至 Lv.%d 后" % (run.level+1) if preview else "当前散弹"
+		if run.level == Sim.MAX_LEVEL:
+			label = "散弹已满级"
+		tip = "%s    单发伤害 %d   ·   射速 +%d%%   ·   弹速 +%d%%" % [
+			label, run.damage()+int(preview), roundi(ranks*Sim.FIRE_RATE_STEP*100.), roundi(ranks*Sim.BULLET_SPEED_STEP*100.)]
 	txt(Vector2(640,489),tip,18,ICE)
 	_button(Rect2(502,522,276,54),"launch" if prep else "resume","出发" if prep else "继续战斗","play",true,28)
 
@@ -272,6 +282,10 @@ func _cockpit(run: Sim) -> void:
 	heart(Vector2(57,50),16.)
 	txt(Vector2(98,49),str(run.lives),28,MILK,.5,0,counter)
 	_wallet(Vector2(150,36),run.gems)
+	if run.shields > 0:
+		box(Rect2(30,81,105,40),Color("0b2353ea"),20,Color("468bc8"),2)
+		reward_icon(Vector2(57,101),"shield",13.)
+		txt(Vector2(98,101),str(run.shields),24,SKY,.5,0,counter)
 	txt(Vector2(1169,45),str(run.score),37,MILK,1.,5,counter)
 	txt(Vector2(1168,83),_clock(run.elapsed),22,SKY,1.,4,counter)
 	_round_button(Vector2(1226,51),"pause","pause",23.)

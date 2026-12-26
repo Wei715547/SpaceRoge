@@ -5,6 +5,7 @@ render_mode unshaded, cull_back, fog_disabled;
 // finish of a painted face while keeping the miniature on a single surface.
 uniform bool batched = false;
 varying vec2 state;
+varying float electric;
 uniform float flash : hint_range(0,1) = 0.;
 uniform float throttle : hint_range(0,1) = 0.;
 uniform float flicker = 0.;
@@ -13,6 +14,7 @@ varying vec3 local;
 
 void vertex() {
 	state = batched ? INSTANCE_CUSTOM.xy : vec2(flash,throttle);
+	electric = batched ? INSTANCE_CUSTOM.z : 0.;
 	paint = pow(max(COLOR.rgb,vec3(0.)), vec3(1./2.2));
 	local = mat3(MODELVIEW_MATRIX)*VERTEX;
 	if (UV.x > .4 && UV.x < .5) {
@@ -45,6 +47,15 @@ void fragment() {
 			c += vec3(.16,.14,.02)*max(sun,0.);
 		}
 		c *= .34 + .66*smoothstep(.06,.4,facing);
+		if (electric > 0.) {
+			if (finish == 5.) {
+				c = mix(vec3(.66,.19,1.),vec3(1.,.95,1.),.58*electric + paint.g);
+			} else {
+				c = c * vec3(1.06,.60,1.48) + vec3(.18,.015,.32)*electric;
+				c += vec3(.66,.29,.95)*(1.-smoothstep(.06,.54,facing))*electric;
+				c += vec3(.65,.38,.96)*pow(spec,10.);
+			}
+		}
 	} else if (finish == 3.) {
 		// Curved canopy reflecting the cool sky, dark horizon and warm meadow.
 		float y = r.y-r.x*.24;

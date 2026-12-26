@@ -8,7 +8,16 @@ const MODELS := {
 	"spike": preload("res://art/spike.glb"),
 	"elite": preload("res://art/elite.glb"),
 	"gem": preload("res://art/gem.glb"),
+	"points": preload("res://art/points.glb"),
+	"upgrade": preload("res://art/upgrade.glb"),
+	"nuke": preload("res://art/nuke.glb"),
+	"shield": preload("res://art/shield.glb"),
 }
+const REWARD_COLORS := {
+	"points": Color("fffbf1"), "upgrade": Color("a6ff46"),
+	"nuke": Color("ffbc26"), "shield": Color("48caff")
+}
+const PLASMA := Color("ca5bff")
 const PAINT := preload("res://art/enamel.tres")
 
 var _meshes: Dictionary[String, Mesh] = {}
@@ -41,4 +50,3 @@ func animate(node: Node3D, kind: String, time: float, flash: float, boost: float
 		if kind == "ship":
 			mat.set_shader_parameter("flicker", sin(time*43.) + .47*sin(time*101.))
 		mat.set_shader_parameter("flash", clampf(flash, 0., 1.))
-

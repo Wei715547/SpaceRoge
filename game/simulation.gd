@@ -8,6 +8,10 @@ const GUN_COST := 80
 const BOMB_COST := 100
 const LIFE_COST := 300
 const MAX_LEVEL := 10
+const MAX_PELLETS := 6
+const FULL_SPREAD_LEVEL := MAX_PELLETS - 1
+const FIRE_RATE_STEP := .02
+const BULLET_SPEED_STEP := .03
 const PLAYER_RADIUS := .057
 const MOVE_SPEED := .96
 const DASH_TIME := .80
@@ -26,8 +30,14 @@ const ENEMY_BULLET_SPEED := .85
 const MAX_THREATS := 38
 const MAX_POOL := 256
 const GEM_LIFETIME := 45.0
+const GLOW_CHANCE := .10
+const UPGRADE_CHANCE := .20
+const NUKE_CHANCE := .05
+const SHIELD_CHANCE := .02
+const NUKE_DROP_LIMIT := 5
+const POINTS_BONUS := 500
 const RADII := {"rock": .102, "shard": .052, "spike": .077, "gem": .031, "bullet": .013,
-		"elite": .106, "enemy_bullet": .021}
+		"elite": .106, "enemy_bullet": .021, "drop": .047}
 const REWARDS := {"rock": 100, "shard": 20, "spike": 150, "elite": 1000}
 
 
@@ -48,6 +58,8 @@ class Body:
 	var hp := 1
 	var distance := 0.0
 	var attracted := false
+	var glowing := false
+	var reward := ""
 
 	# Advance along a great circle and transport its tangent through the same angle.
 	func travel(arc: float) -> void:
@@ -62,6 +74,7 @@ var frame := Basis.IDENTITY
 var heading := Vector2.UP
 var lives := 3
 var bombs := 3
+var shields := 0
 var gems := 0
 var level := 1
 var score := 0
@@ -74,6 +87,8 @@ var over := false
 var bodies: Array[Body] = []
 
 var _rng := RandomNumberGenerator.new()
+# Rolling a reward must not reroll the trajectory or number of fragments.
+var _loot_rng := RandomNumberGenerator.new()
 var _fire_left := 0.0
 var _next_drop := 0.35
 var _next_elite := ELITE_START
@@ -89,10 +104,12 @@ var _retired: Array[Body] = []
 
 func reset(seed_value: int, gems_at_start: int) -> void:
 	_rng.seed = seed_value
+	_loot_rng.seed = seed_value ^ 0x72AD139F
 	frame = Basis.IDENTITY
 	heading = Vector2.UP
 	lives = 3
 	bombs = 3
+	shields = 0
 	gems = maxi(0, gems_at_start)
 	level = 1
 	score = 0
@@ -140,11 +157,24 @@ func buy(item: String) -> bool:
 
 
 func pellets() -> int:
-	return mini(level + 1, 6)
+	return mini(level + 1, MAX_PELLETS)
+
+
+func bonus_levels() -> int:
+	return maxi(0, level - FULL_SPREAD_LEVEL)
 
 
 func damage() -> int:
-	return 1 + maxi(0, level - 5)
+	return 1 + bonus_levels()
+
+
+# Bonuses add against the base stats. Frequency is the inverse of the interval.
+func fire_interval() -> float:
+	return FIRE_INTERVAL / (1.0 + bonus_levels() * FIRE_RATE_STEP)
+
+
+func bullet_speed() -> float:
+	return BULLET_SPEED * (1.0 + bonus_levels() * BULLET_SPEED_STEP)
 
 
 func step(dt: float, move: Vector2, aim: Vector2, firing: bool, dash_pressed: bool, bomb_pressed: bool) -> void:
@@ -193,11 +223,10 @@ func _tick(dt: float, move: Vector2, aim: Vector2, firing: bool, dash: bool, bom
 
 	if bomb and bombs > 0:
 		bombs -= 1
-		_clear_field(true)
-		event.emit("bomb", frame.z, 0)
+		_detonate()
 	if firing and not dashing and _fire_left <= 0:
 		_shoot()
-		_fire_left += FIRE_INTERVAL
+		_fire_left += fire_interval()
 	else:
 		_fire_left = maxf(0.0, _fire_left)
 
@@ -237,6 +266,8 @@ func _add(kind: String, pos: Vector3, dir: Vector3, speed: float) -> Body:
 	b.hp = 1
 	b.distance = 0.0
 	b.attracted = false
+	b.glowing = false
+	b.reward = ""
 	bodies.append(b)
 	return b
 
@@ -261,11 +292,13 @@ func _recycle() -> void:
 
 func _shoot() -> void:
 	var count := pellets()
+	var speed := bullet_speed()
+	var strength := damage()
 	var forward := frame.x * heading.x - frame.y * heading.y
 	for i in count:
 		var angle := (i - (count - 1) * .5) * deg_to_rad(5.0)
-		var b := _add("bullet", frame.z, forward.rotated(frame.z, angle), BULLET_SPEED)
-		b.hp = damage()
+		var b := _add("bullet", frame.z, forward.rotated(frame.z, angle), speed)
+		b.hp = strength
 	event.emit("shoot", frame.z, 0)
 
 
@@ -313,6 +346,7 @@ func _schedule(dt: float) -> void:
 				aim = aim.rotated(pos, _rng.randf_range(-.62, .62))
 			b = _add("rock", pos, aim, _rng.randf_range(.18, .29) + pressure * .32)
 			b.hp = 5 + int(pressure * 13)
+			b.glowing = _loot_rng.randf() < GLOW_CHANCE
 		b.warning = WARNING_TIME
 		event.emit("warning", pos, 0)
 		angle += .56 if elite_wave else _rng.randf_range(1.75, 3.94)
@@ -344,6 +378,10 @@ func _advance(dt: float) -> void:
 					_shots.append(b)
 				else:
 					_enemy_shots.append(b)
+			"drop":
+				# The badge stays at its landing point, including on the far side.
+				if b.pos.dot(frame.z) >= cos(PLAYER_RADIUS + b.radius + .025):
+					_pickup(b)
 			"gem":
 				if _collect(b, dt):
 					_retire(b)
@@ -403,6 +441,54 @@ func _advance_elite(b: Body, dt: float) -> void:
 		b.travel(-b.speed * dt)
 
 
+# Conditional chances per glowing rock. An unclaimed upgrade reserves one
+# level, so collecting it later keeps the next drop chance unchanged.
+func loot_chances() -> Vector3:
+	var effective_level := level
+	for b in bodies:
+		if b.kind == "drop" and b.reward == "upgrade":
+			effective_level += 1
+	var upgrade := 0.0
+	if effective_level < MAX_LEVEL:
+		upgrade = UPGRADE_CHANCE * pow(.5, effective_level - 1)
+	return Vector3(upgrade, NUKE_CHANCE if bombs < NUKE_DROP_LIMIT else 0.0, SHIELD_CHANCE)
+
+
+func _drop_reward(rock: Body) -> void:
+	var odds := loot_chances()
+	var roll := _loot_rng.randf()
+	var drop := _add("drop", rock.pos, rock.dir, 0.)
+	if roll < odds.x:
+		drop.reward = "upgrade"
+	elif roll < odds.x + odds.y:
+		drop.reward = "nuke"
+	elif roll < odds.x + odds.y + odds.z:
+		drop.reward = "shield"
+	else:
+		drop.reward = "points"
+
+
+func _pickup(b: Body) -> void:
+	var reward := b.reward
+	_retire(b)
+	# A supply station purchase can fill the last level after the drop.
+	if reward == "upgrade" and level >= MAX_LEVEL:
+		reward = "points"
+	match reward:
+		"upgrade":
+			level += 1
+			event.emit("upgrade", b.pos, level)
+		"nuke":
+			bombs += 1
+			event.emit("nuke", b.pos, bombs)
+		"shield":
+			shields += 1
+			event.emit("shield", b.pos, shields)
+		"points":
+			score += POINTS_BONUS
+			event.emit("points", b.pos, POINTS_BONUS)
+
+
 func _collect(b: Body, dt: float) -> bool:
 	var dot := b.pos.dot(frame.z)
 	if dot > cos(.082):
@@ -450,7 +536,7 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 	for bullet in _enemy_shots:
 		if _touches(previous, frame.z, PLAYER_RADIUS, bullet):
 			if not dashing and invulnerable <= 0:
-				_lose_life()
+				_take_hit()
 				return
 			_retire(bullet)
 		elif bullet.distance >= SHOT_RANGE - .000001:
@@ -461,11 +547,21 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 		if dashing:
 			_break(b, false)
 		elif invulnerable <= 0 and (b.kind != "shard" or b.age >= .18):
-			_lose_life()
+			_take_hit()
 			break
 
 
-func _lose_life() -> void:
+func _detonate() -> void:
+	_clear_field(true)
+	event.emit("bomb", frame.z, 0)
+
+
+func _take_hit() -> void:
+	if shields > 0:
+		shields -= 1
+		event.emit("shield_break", frame.z, shields)
+		_detonate()
+		return
 	lives -= 1
 	over = lives <= 0
 	_clear_field(false)
@@ -482,6 +578,8 @@ func _break(b: Body, split: bool) -> void:
 	var points: int = REWARDS[b.kind]
 	score += points
 	event.emit("break", b.pos, points)
+	if b.kind == "rock" and b.glowing:
+		_drop_reward(b)
 	var fragments := split and b.kind == "rock"
 	var count := _rng.randi_range(3, 5) if fragments else _rng.randi_range(1, 2)
 	if b.kind == "elite":
@@ -501,7 +599,7 @@ func _break(b: Body, split: bool) -> void:
 func _clear_field(bomb: bool) -> void:
 	for i in range(bodies.size() - 1, -1, -1):
 		var b := bodies[i]
-		if b.kind == "gem":
+		if b.kind == "gem" or b.kind == "drop":
 			continue
 		if bomb and (b.kind == "bullet" or frame.z.dot(b.pos) < cos(BOMB_RADIUS) - .000001):
 			continue

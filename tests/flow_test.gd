@@ -128,6 +128,34 @@ func _elite_wave(run: Sim) -> void:
 	run.invulnerable = 0.0
 	await _display_frame()
 
+func _loot_flow(run: Sim) -> void:
+	_key(KEY_ENTER)
+	var stock := run.bombs
+	var wallet := run.gems
+	var shield := run._add("drop", run.frame.z, run.frame.x, 0.)
+	shield.reward = "shield"
+	var item := run._add("drop", run.frame.x, run.frame.y, 0.)
+	item.reward = "upgrade"
+	game._physics_process(DT)
+	game._process(DT)
+	_check(run.shields == 1 and game.stage.barrier.visible and run.level == 1, "Shield pickup shows the bubble")
+	_key(KEY_B)
+	game._physics_process(1.)
+	_check(run.bodies.has(item) and run.shields == 1, "Shop keeps shield and unclaimed upgrade")
+	_key(KEY_B)
+	run._add("enemy_bullet", run.frame.z, run.frame.x, 0.)
+	var count := _events.count("bomb")
+	game._physics_process(DT)
+	game._process(DT)
+	_check(run.lives == 3 and run.bombs == stock and run.shields == 0 and not game.stage.barrier.visible
+			and _events.count("bomb") == count+1 and run.bodies.has(item), "Free local blast on shield loss")
+	item.pos = run.frame.z
+	item.dir = run.frame.y
+	game._physics_process(DT)
+	_check(run.level == 2 and run.gems == wallet and game.bank == wallet
+			and not run.bodies.has(item), "Upgrade pickup affects the gun without debiting the wallet")
+	await _display_frame()
+
 func _flow() -> void:
 	_create()
 	var s = game.Screen
@@ -147,6 +175,8 @@ func _flow() -> void:
 	await _click("back", Vector2(995,132))
 	_key(KEY_ENTER)
 	_check(run.level == 1 and run.gems == 212, "Leaving equipment screen rolls back uncommitted items")
+	# Keep meteor trajectories and bonus rolls deterministic during the timed wave.
+	run.reset(91, game.bank)
 	await _click("life", Vector2(880,419))
 	_check(run.lives == 3 and run.gems == 212, "Unaffordable life")
 	await _click("gun", Vector2(397,414))
@@ -184,13 +214,16 @@ func _flow() -> void:
 	game._physics_process(DT)
 	_check(game.bank == 34 and game.earned == 2, "Wallet and run earnings")
 	await _elite_wave(run)
-	# Unlike the local bomb, losing a life must also remove far-side hazards.
+	# Losing a life clears far-side hazards, but the player can return for loot.
+	var kept := run._add("drop", -run.frame.z, run.frame.x, 0.)
+	kept.reward = "points"
 	run._add("enemy_bullet", -run.frame.z, run.frame.x, .85)
 	run._add("rock", -run.frame.z, run.frame.x, .0).warning = 1.0
 	run._add("enemy_bullet", run.frame.z, run.frame.x, .85)
 	game._physics_process(DT)
-	_check(run.lives == 2 and run.invulnerable > 0 and _count("gem") == run.bodies.size(),
-			"Enemy shot costs one life and clears all threats including distant warnings")
+	_check(run.lives == 2 and run.invulnerable > 0 and run.bodies.has(kept)
+			and _count("gem") + _count("drop") == run.bodies.size(),
+			"Enemy shot costs a life, removes all threats and preserves pickups")
 	var round_score := run.score
 	game._physics_process(130.)
 	_check(game.screen == s.EXPLODING and run.lives == 0, "All lives used")
@@ -201,6 +234,7 @@ func _flow() -> void:
 	await _click("start", Vector2(642,474))
 	_check(game.screen == s.EQUIP and run.lives == 3 and run.level == 1 and run.gems == wallet
 			and run.bombs == 3 and run.bodies.is_empty() and run.score == 0, "Clean restart")
+	await _loot_flow(run)
 	_key(KEY_M)
 	game.free()
 	_create()

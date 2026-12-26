@@ -27,6 +27,7 @@ const DECOR := [
 var models := Models.new()
 var ship := models.make("ship")
 var shell := MeshInstance3D.new()
+var barrier := MeshInstance3D.new()
 var decor := Node3D.new()
 var craft: Array[Node3D] = []
 var batches := Batches.new()
@@ -50,6 +51,19 @@ func _ready() -> void:
 	add_child(batches)
 	batches.build(models)
 	add_child(ship)
+	var bubble := SphereMesh.new()
+	bubble.radius = .273
+	bubble.height = .546
+	bubble.radial_segments = 36
+	bubble.rings = 18
+	barrier.mesh = bubble
+	var shield := ShaderMaterial.new()
+	shield.shader = preload("res://game/barrier.gdshader")
+	shield.render_priority = 2
+	barrier.material_override = shield
+	barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	barrier.visible = false
+	add_child(barrier)
 	warp.name = "DashBlur"
 	warp.size = Vector2(1280,720)
 	warp.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -170,6 +184,7 @@ func update_view(run: Sim, dt: float, menu: bool, battle: bool) -> void:
 		_airborne = flying
 		meadow.set_flight_shadow(flying)
 	ship.visible = menu or flying
+	barrier.visible = flying and run.shields > 0
 	if menu:
 		_showcase()
 	else:
@@ -210,6 +225,9 @@ func _play_view(run: Sim, facing: Basis, battle: bool, dt: float) -> void:
 	var attitude := Basis(Vector3.BACK,yaw)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.UP,roll)
 	ship.position = Vector3.BACK*(R + .022*cos(run.elapsed*2.8))
 	ship.basis = attitude.scaled(Vector3.ONE*HERO_SIZE)
+	if barrier.visible:
+		barrier.position = ship.position
+		barrier.material_override.set_shader_parameter("clock",run.elapsed)
 	models.animate(ship, "ship", run.elapsed, .58 if blink else 0., boost)
 	if not battle:
 		return
@@ -232,6 +250,13 @@ func _pose(b: Sim.Body, facing: Basis) -> void:
 	var turn := Basis(dir.cross(n), dir, n)
 	var charge := 0.
 	match b.kind:
+		"drop":
+			var beat := b.age*3.35 + b.uid*1.48
+			pos += n*.055*sin(beat)
+			turn = Basis.looking_at(cam.position-pos,Vector3.UP,true)
+			turn *= Basis(Vector3.UP, .34*sin(beat*.79))
+			turn *= Basis(Vector3.BACK, .082*cos(beat))
+			radius *= .45 + .55*smoothstep(0.,.16,b.age)
 		"elite":
 			var up := n.lerp((cam.position-pos).normalized(),.28).normalized()
 			turn = Basis(Quaternion(Vector3.BACK,up))*Basis(Vector3.BACK,b.age*1.38)
@@ -256,5 +281,8 @@ func _pose(b: Sim.Body, facing: Basis) -> void:
 		_:
 			var roll := b.age*1.44 + n.y + b.uid*.72
 			turn = turn*Basis(Vector3.RIGHT,roll)*Basis(Vector3.UP,roll*1.35)
-	turn = turn.scaled(Vector3.ONE * radius * (1.-.83*fall))
+	radius *= 1.-.83*fall
+	if b.glowing or b.kind == "drop":
+		batches.put_halo(b,pos,cam.position,radius)
+	turn = turn.scaled(Vector3.ONE * radius)
 	batches.put_body(b,Transform3D(turn,pos),charge)

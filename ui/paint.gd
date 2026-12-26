@@ -1,6 +1,7 @@
 extends Control
 ## Small hand drawn insignia, shared by the cockpit, shop and flight manual.
 
+const REWARD_COLORS := preload("res://art/models.gd").REWARD_COLORS
 const FACE := preload("res://ui/dive.ttf")
 const INK := Color("101437")
 const BLUE := Color("212e64")
@@ -102,6 +103,21 @@ func bomb(p: Vector2, r: float) -> void:
 	for i in 3:
 		var a := TAU*i/3.-PI*.5
 		draw_arc(p,.47*r,a-.5,a+.5,16,SUN,r*.42,true)
+
+func reward_icon(p: Vector2, kind: String, r: float) -> void:
+	var tint: Color = REWARD_COLORS[kind]
+	disc(p, r, INK, tint, 2.)
+	match kind:
+		"points":
+			poly(p, r, [0,-.89,.22,-.29,.84,-.26,.36,.11,.53,.74,0,.39,-.53,.74,-.36,.11,-.84,-.26,-.22,-.29], tint)
+		"upgrade":
+			for y: float in [-.29,.25]:
+				poly(p+Vector2(0,r*y),r,[-.54,-.04,0,-.37,.54,-.04,.54,.3,0,-.01,-.54,.3],tint)
+		"nuke": bomb(p,r*.89)
+		"shield":
+			poly(p,r,[0,-.84,.7,-.55,.6,.21,.4,.55,0,.88,-.4,.55,-.6,.21,-.7,-.55],tint)
+			poly(p,r,[0,-.59,.46,-.4,.37,.16,.28,.33,0,.58,-.28,.33,-.37,.16,-.46,-.4],Color("366dff"))
+			poly(p,r,[0,-.84,0,-.59,-.46,-.4,-.37,.16,-.6,.21,-.7,-.55],MILK)
 
 func volley(p: Vector2, r: float) -> void:
 	for i in [-1.,0.,1.]:

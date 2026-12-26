@@ -12,6 +12,7 @@ func _init() -> void:
 	_shop()
 	_navigation()
 	_shots()
+	_weapon_scaling()
 	_dash()
 	_impact_and_fragments()
 	_bombs_and_lives()
@@ -98,6 +99,33 @@ func _shots() -> void:
 	var a := Vector3(-.032, .061, 1).normalized()
 	var b := Vector3(.032, .061, 1).normalized()
 	_check(run._touches(a, b, .013, shard), "Swept pellet contact")
+
+
+func _weapon_scaling() -> void:
+	for level in range(1, 11):
+		var run := _isolated()
+		run.level = level
+		var bonus := maxi(0, level - 5)
+		var rate := (1.0 + .02 * bonus) / Sim.FIRE_INTERVAL
+		var speed := Sim.BULLET_SPEED * (1.0 + .03 * bonus)
+		_check(is_equal_approx(run.fire_interval(), 1.0 / rate) and is_equal_approx(run.bullet_speed(), speed),
+				"Shotgun rate and speed at level %d" % level)
+		if level not in [5, 6, 10]:
+			continue
+		# Count actual volleys at 60 Hz, allowing one shot at the window boundary.
+		for i in 12 * 60:
+			run.step(DT, Vector2.ZERO, Vector2.UP, true, false, false)
+		_check(absf(_events.count("shoot") - rate * 12.0) <= 1.0 and is_equal_approx(run.bodies.back().speed, speed),
+				"Sustained fire and emitted pellet speed at level %d" % level)
+	var maxed := _isolated()
+	maxed.level = 10
+	maxed.step(DT, Vector2.ZERO, Vector2.UP, true, false, false)
+	var pellet := maxed.bodies[0]
+	_wait(maxed, deg_to_rad(100.0) / (Sim.BULLET_SPEED * 1.15) - DT - .0001)
+	_check(maxed.bodies.size() == 6 and pellet.distance < Sim.SHOT_RANGE, "Max-level volley lives until range limit")
+	_wait(maxed, DT)
+	_check(maxed.bodies.is_empty() and is_equal_approx(pellet.pos.angle_to(Vector3.BACK), deg_to_rad(100.0)),
+			"Faster pellets still expire exactly 100 degrees away")
 
 
 func _dash() -> void:

@@ -201,7 +201,10 @@ func _input(ev: InputEvent) -> void:
 				sound.play("deny")
 
 func _event(id: String, pos: Vector3, value: int) -> void:
-	sound.play(id)
+	match id:
+		"upgrade", "nuke", "shield": sound.play("buy")
+		"points": sound.play("gem")
+		_: sound.play(id)
 	fx.on_event(id, pos, value)
 	if id == "bomb":
 		stage.detonate(pos)
@@ -211,9 +214,11 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 			bank = run.gems
 			if _save_at <= 0.:
 				_save_at = run.elapsed + 1.8
+		"shield_break":
+			hud.notice("护盾破碎   ·   触发核爆", 1.15)
 		"death":
 			if run.lives > 0:
-				hud.notice("损失一命   ·   护盾已开启", 1.35)
+				hud.notice("损失一命   ·   短暂无敌", 1.35)
 		"over":
 			new_record = run.score > best
 			best = maxi(best, run.score)
