@@ -1,0 +1,44 @@
+extends RefCounted
+## The Blender files in art/source are authored in parts. Each exported GLB
+## has one mesh and a single vertex-painted surface. Local +Y forward, +Z up.
+const MODELS := {
+	"ship": preload("res://art/ship.glb"),
+	"rock": preload("res://art/rock.glb"),
+	"shard": preload("res://art/shard.glb"),
+	"spike": preload("res://art/spike.glb"),
+	"elite": preload("res://art/elite.glb"),
+	"gem": preload("res://art/gem.glb"),
+}
+const PAINT := preload("res://art/enamel.tres")
+
+var _meshes: Dictionary[String, Mesh] = {}
+
+
+func _init() -> void:
+	# Retain the imported mesh resource only. Every body can share its buffers.
+	for kind: String in MODELS:
+		var scene: Node3D = MODELS[kind].instantiate()
+		var part := scene.get_child(0) as MeshInstance3D
+		_meshes[kind] = part.mesh
+		scene.free()
+
+func mesh_for(kind: String) -> Mesh:
+	return _meshes[kind]
+
+func make(kind: String) -> Node3D:
+	var node := MeshInstance3D.new()
+	node.name = kind.capitalize()
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.mesh = _meshes[kind]
+	node.material_override = PAINT.duplicate() if kind == "ship" or kind == "elite" else PAINT
+	return node
+
+func animate(node: Node3D, kind: String, time: float, flash: float, boost: float) -> void:
+	var model := node as MeshInstance3D
+	if kind == "ship" or kind == "elite":
+		var mat := model.material_override as ShaderMaterial
+		mat.set_shader_parameter("throttle", clampf(boost, 0., 1.))
+		if kind == "ship":
+			mat.set_shader_parameter("flicker", sin(time*43.) + .47*sin(time*101.))
+		mat.set_shader_parameter("flash", clampf(flash, 0., 1.))
+

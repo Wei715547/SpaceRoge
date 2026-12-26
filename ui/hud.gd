@@ -1,0 +1,315 @@
+extends "res://ui/paint.gd"
+
+const LOGO := preload("res://ui/logo.svg")
+const Sim := preload("res://game/simulation.gd")
+const SCREEN := Rect2(0,0,1280,720)
+const CENTER := Vector2(640,360)
+var game
+var _buttons := {}
+var _hover := ""
+var _time := 0.
+var _message := ""
+var _left := 0.
+var _picked := ""
+var _pop := 0.
+
+func advance(dt: float) -> void:
+	_time += dt
+	_left = maxf(0.,_left-dt)
+	_pop = maxf(0.,_pop-dt)
+	var target := hit(game.pointer)
+	if _hover != target:
+		_hover = target
+		if _hover != "" and game.screen != game.Screen.ACTIVE:
+			game.sound.play("hover")
+	queue_redraw()
+
+func enter() -> void:
+	_hover = ""
+	_buttons.clear()
+	_left = 0.
+	_pop = 0.
+	queue_redraw()
+
+func notice(s: String, seconds := 1.1) -> void:
+	_left = seconds
+	_message = s
+
+func purchased(id: String) -> void:
+	_picked = id
+	_pop = .28
+
+func hit(p: Vector2) -> String:
+	for id: String in _buttons:
+		if _buttons[id].has_point(p):
+			return id
+	return ""
+
+func _draw() -> void:
+	if not game:
+		return
+	_buttons.clear()
+	match game.screen:
+		game.Screen.HOME:
+			_home()
+		game.Screen.GUIDE:
+			_manual()
+		game.Screen.EQUIP, game.Screen.SHOP:
+			_shop(game.run)
+		game.Screen.ACTIVE, game.Screen.EXPLODING:
+			_cockpit(game.run)
+		game.Screen.PAUSE:
+			_paused()
+		game.Screen.RESULT:
+			_results(game.run)
+	if _left > 0.:
+		var y := 602.0 if game.screen == game.Screen.ACTIVE else 670.
+		var width := FACE.get_string_size(_message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+68.
+		box(Rect2(640.-width/2.,y-20,width,42), Color("111634ef"),21,BORD,2)
+		txt(Vector2(640,y),_message,21,MILK)
+
+func _round_button(p: Vector2, id: String, symbol: String, r := 23.) -> void:
+	_buttons[id] = Rect2(p-Vector2.ONE*(r+4),Vector2.ONE*(r+4)*2.)
+	var hot := id == _hover
+	disc(p+Vector2.DOWN*3.,r+2.,INK)
+	disc(p,r,BLUE if not hot else Color("395994"),MINT if hot else BORD,2.)
+	icon(p,symbol,r*.68,MILK)
+
+func _button(r: Rect2, id: String, s: String, tag := "", primary := false, px := 27) -> void:
+	_buttons[id] = r
+	var hot := id == _hover
+	var c := SUN if primary else Color("344985")
+	var side := Color("e67427") if primary else Color("1b285e")
+	var line := Color("fff9b2") if primary else Color("6984cc")
+	var fg := INK if primary else MILK
+	if hot:
+		r.position.y -= 3.
+		c = Color("ffec6b") if primary else Color("465fac")
+		line = MILK
+	var curve := int(r.size.y*.40)
+	box(r.grow(4),INK,curve+4)
+	var bottom := r
+	bottom.size.y += 7.
+	box(bottom.grow(4.),INK,curve+4)
+	box(bottom,side,curve)
+	box(r,c,curve,line,3)
+	ln(r.position+Vector2(curve,5), Vector2(r.end.x-curve,r.position.y+5),Color(1,1,1,.23),2.5)
+	var mid := r.get_center()
+	if tag != "":
+		var m := strong.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
+		icon(mid-Vector2(m*.5+12,0),tag,px*.55,fg)
+		mid.x += px*.54
+	txt(mid+Vector2.UP,s,px,fg)
+	if hot and primary:
+		sparkle(Vector2(r.end.x-29.,mid.y-2.),9.,MILK)
+
+func _home() -> void:
+	var motion := _time
+	var cx := 975.
+	_menu_comets()
+	draw_texture_rect(LOGO,Rect2(cx-241,73+3.2*sin(motion*1.9),482,294),false)
+	_button(Rect2(cx-151,389,302,68),"start","继续游戏" if game.active_run else "开始游戏","play",true,34)
+	_button(Rect2(cx-151,487,302,61),"guide","操作说明","manual",false,28)
+	medal(Vector2(cx-86,624),16.)
+	txt(Vector2(cx-53,624),"最高分",22,ICE,0.,4)
+	txt(Vector2(cx+30,623),str(game.best),27,SUN,0.,4,counter)
+	_round_button(Vector2(1151,48),"mute","mute" if game.muted else "speaker")
+	_round_button(Vector2(1220,48),"quit","exit")
+	_wallet(Vector2(36,36),game.bank)
+
+func _menu_comets() -> void:
+	# Twin jet ribbons start just beyond the two exhaust nozzles and curve
+	# towards the bottom left. The ship moves on a gentle bank above them.
+	var ship: Node3D = game.stage.ship
+	var camera: Camera3D = game.stage.cam
+	for side in [-1.,1.]:
+		var start := camera.unproject_position(ship.to_global(Vector3(side*.535,-1.14,.043)))
+		var path := PackedVector2Array()
+		var colors := PackedColorArray()
+		for i in 32:
+			var v := float(i)/31.
+			path.append(start+Vector2(-327*v-156*v*v,244*v-101*v*v+16*v*sin(_time+2.*v)))
+			colors.append(Color(.33,.92,1.,.71*(1.-v)*(1.-v)))
+		draw_polyline_colors(path,colors,6.,true)
+		draw_polyline_colors(path,colors,18.,true)
+		for j in 9:
+			var u := fmod(j*.11+_time*.64,1.)
+			var pos := path[mini(int(u*31.),31)] + Vector2(4.,21.)*sin(167.*j+side)
+			sparkle(pos,(1.-u)*5.+1., Color(.88,1.,1.,1.-u))
+	for i in 5:
+		var p: Vector2 = [Vector2(124,205),Vector2(689,103),Vector2(714,545),Vector2(141,551),Vector2(740,305)][i]
+		sparkle(p,8.+2.7*cos(_time*2.3+i*1.7),MILK if i%2 else SUN)
+
+func _wallet(p: Vector2, amount: int) -> void:
+	var width := maxf(122.,counter.get_string_size(str(amount),HORIZONTAL_ALIGNMENT_LEFT,-1,28).x+73)
+	box(Rect2(p.x,p.y-10,width,46),Color("0d173fdb"),22,Color("44548c"),2)
+	gem(p+Vector2(24,13),17.)
+	txt(p+Vector2(50,13),str(amount),28,MILK,0.,0,counter)
+
+func _overlay(r: Rect2, title: String, close := true) -> void:
+	draw_rect(SCREEN,Color("060c29a8"))
+	var shadow := r
+	shadow.size.y += 9
+	box(shadow.grow(5),Color("0a0d2a"),38)
+	box(shadow,Color("263363"),34)
+	box(r,PANEL,34,BORD,3)
+	var p := Vector2(r.get_center().x,r.position.y+52)
+	txt(p,title,39,MILK,.5,5)
+	var tw := strong.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,39).x*.5+28.
+	for x in [-1,1]:
+		sparkle(p+Vector2(x*tw,0),10.,SUN)
+	if close:
+		_round_button(r.position+Vector2(r.size.x-42,42),"back","close",18.)
+
+func _manual() -> void:
+	_overlay(Rect2(288,76,704,554),"操作说明")
+	var table := [
+		["WASD","绕星球移动"], ["鼠标","瞄准方向"], ["左键","按住连续开火"],
+		["右键","引爆范围核弹"], ["空格","锁定方向冲刺"], ["B","打开补给站"],
+		["Esc","暂停或继续"], ["F11","切换全屏"]]
+	for i in table.size():
+		var p := Vector2(389+(i%2)*311,214+floori(i*.5)*56)
+		box(Rect2(p-Vector2(51,20),Vector2(102,40)),BLUE,12,BORD,2)
+		txt(p,table[i][0],20,MINT,.5,0,counter if i in [0,5,6,7] else strong)
+		txt(p+Vector2(70,0),table[i][1],21,MILK,0.)
+	ln(Vector2(342,427),Vector2(938,427),Color("364478"))
+	txt(Vector2(640,464),"击碎陨石，再击碎小块。靠近晶石就能收集。",21,ICE)
+	txt(Vector2(640,502),"冲刺能撞碎敌人、抵消紫色弹幕，无法转向或射击。",21,ICE)
+	_button(Rect2(523,547,234,49),"home","知道了","",true,24)
+
+func _shop(run: Sim) -> void:
+	var prep: bool = game.screen == game.Screen.EQUIP
+	_overlay(Rect2(243,91,794,515),"出击准备" if prep else "补给站")
+	_wallet(Vector2(270,131),run.gems)
+	for i in 3:
+		var id: String = ["gun","bomb","life"][i]
+		var px := 399.+241.*i
+		var color: Color = [MINT,SUN,PINK][i]
+		var y := 0.
+		if _pop > 0. and _picked == id:
+			y = -8.*sin(_pop/.28*PI)
+		var p := Vector2(px,249+y)
+		var hot := _hover == id
+		var base := Rect2(px-111,194+y,222,264)
+		box(base,Color("253666") if not hot else Color("2c4178"),23,color if hot else Color("43578b"),2)
+		disc(p,39.,Color("131f4a"),Color(color,.56),2.)
+		match id:
+			"gun": volley(p,24.)
+			"bomb": bomb(p,26.)
+			"life": heart(p,25.)
+		var value := ""
+		var hint := ""
+		var full := run.level >= Sim.MAX_LEVEL and id == "gun"
+		match id:
+			"gun":
+				value = "散弹  Lv.%d" % run.level
+				hint = "%d 发齐射  ·  伤害 %d" % [run.pellets(),run.damage()]
+				for j in Sim.MAX_LEVEL:
+					box(Rect2(px-79+j*16,353+y,13,6), color if run.level>j else INK,2)
+			"bomb":
+				value = "核弹 × %d" % run.bombs
+				hint = "清除周围 1/3 球面"
+			"life":
+				value = "生命 × %d" % run.lives
+				hint = "增加一次复活"
+		txt(p+Vector2(0,70),value,26,MILK)
+		txt(p+Vector2(0,125),hint,18,ICE)
+		var cost: int = [Sim.GUN_COST, Sim.BOMB_COST, Sim.LIFE_COST][i]
+		var can_buy := run.gems >= cost and not full
+		var buy_area := Rect2(px-89,395+y,178,43)
+		_buttons[id] = buy_area
+		box(buy_area.grow(2),INK,17)
+		box(buy_area,Color("117989") if can_buy else Color("34406c"),15, MINT if can_buy else BORD,2)
+		var fg := MILK if can_buy else SOFT
+		var mid := buy_area.get_center()
+		if full:
+			txt(mid,"已满级",20,MINT)
+		else:
+			txt(mid+Vector2(-51,0),"升级" if i==0 else "购买",20,fg)
+			gem(mid+Vector2(7,0),11.)
+			txt(mid+Vector2(46,0),str(cost),21,fg,.5,0,counter)
+	var tip := "装备本局有效，剩余晶石会保留到下一局"
+	if _hover == "gun":
+		if run.level < 5:
+			tip = "下一级齐射 %d 发，达到 6 发后继续升级会提高伤害" % (run.pellets()+1)
+		elif run.level < 10:
+			tip = "下一级每发伤害提升至 %d，最高 10 级" % (run.damage()+1)
+		else:
+			tip = "散弹已满级   ·   每发伤害 6"
+	txt(Vector2(640,489),tip,18,ICE)
+	_button(Rect2(502,522,276,54),"launch" if prep else "resume","出发" if prep else "继续战斗","play",true,28)
+
+func _paused() -> void:
+	_overlay(Rect2(409,111,462,490),"游戏暂停")
+	_round_button(Vector2(458,154),"mute","mute" if game.muted else "speaker",19.)
+	_button(Rect2(495,222,290,58),"resume","继续战斗","play",true)
+	_button(Rect2(495,309,290,58),"shop","补给站","shop")
+	_button(Rect2(495,396,290,58),"home","返回主菜单","back")
+	var small := "本次游戏会保留到关闭窗口"
+	txt(Vector2(640,531),small,18,SOFT)
+
+func _results(run: Sim) -> void:
+	_overlay(Rect2(363,83,554,539),"飞行结束",false)
+	txt(Vector2(640,201),"刷新最高分" if game.new_record else "本局得分",23,SUN)
+	txt(Vector2(640,259),str(run.score),60,MILK,.5,6,counter)
+	ln(Vector2(419,311),Vector2(861,311),Color("3a497e"))
+	for i in 3:
+		var p := Vector2(484+156*i,354)
+		var value: String = [_clock(run.elapsed),str(run.kills),"+%d" % game.earned][i]
+		var title: String = ["存活时间","击破数量","收集晶石"][i]
+		txt(p,title,20,SOFT)
+		txt(p+Vector2(0,40),value,30,MINT if i==2 else MILK,.5,0,counter)
+	_button(Rect2(498,449,284,56),"start","再来一局","play",true)
+	_button(Rect2(498,533,284,49),"home","返回主菜单","",false,23)
+
+func _clock(time: float) -> String:
+	return "%02d:%02d" % [floori(time/60.),int(time)%60]
+
+
+func _cockpit(run: Sim) -> void:
+	# Screen corners leave the orbital surface unobstructed.
+	box(Rect2(30,26,105,46),Color("101740db"),22,Color("4b5689"),2)
+	heart(Vector2(57,50),16.)
+	txt(Vector2(98,49),str(run.lives),28,MILK,.5,0,counter)
+	_wallet(Vector2(150,36),run.gems)
+	txt(Vector2(1169,45),str(run.score),37,MILK,1.,5,counter)
+	txt(Vector2(1168,83),_clock(run.elapsed),22,SKY,1.,4,counter)
+	_round_button(Vector2(1226,51),"pause","pause",23.)
+	var pos := Vector2(73,233)
+	for i in 3:
+		var tone: Color = [MINT,SKY,SUN][i]
+		var p := pos+Vector2(0,i*125.)
+		disc(p,34.,Color("0f1844e9"),INK,4.)
+		arc(p,31.,1.,Color("394878"),4.)
+		var filled: float = [run.level*.1,run.charge,minf(run.bombs,1.)][i]
+		arc(p,31.,filled,tone,4.)
+		match i:
+			0: volley(p,18.)
+			1: bolt(p,18.)
+			2: bomb(p,18.)
+		var s: String = ["散弹 Lv.%d"%run.level,"冲刺 %d%%"%int(run.charge*100.),"核弹 × %d"%run.bombs][i]
+		txt(p+Vector2(0,53),s,20,MILK,.5,4)
+	if run.elapsed < 5. and _left <= 0.:
+		var fade := minf(1.,(5.-run.elapsed)*1.4)
+		var keys := ["WASD","左键","右键","空格","B"]
+		var verbs := ["移动","射击","核弹","冲刺","补给"]
+		for i in 5:
+			var p := Vector2(1129,285+i*43)
+			box(Rect2(p-Vector2(42,16),Vector2(84,32)),Color(.06,.09,.25,.92*fade),10,Color(BORD,fade),1)
+			txt(p,keys[i],17,Color(MINT,fade),.5,0,counter if i in [0,4] else strong)
+			txt(p+Vector2(79,0),verbs[i],19,Color(ICE,fade),.5,3)
+	if game.screen == game.Screen.ACTIVE:
+		var pt: Vector2 = game.pointer
+		var d := CENTER.direction_to(pt)
+		if pt.distance_to(CENTER) > 65. and run.dash_left <= 0.:
+			for i in 4:
+				var length := 47.+12.*i
+				if pt.distance_to(CENTER) > length+17.:
+					disc(CENTER+d*length,2.,MILK,Color(INK,.65),1.)
+		arc(pt,12.,1.,INK,5.)
+		arc(pt,12.,1.,MILK,2.2)
+		for i in 4:
+			var v := Vector2.RIGHT.rotated(i*PI*.5)
+			ln(pt+v*8,pt+v*18,INK,5.)
+			ln(pt+v*8,pt+v*18,MILK,2.)
+		disc(pt,2.6,SUN,INK,1.5)

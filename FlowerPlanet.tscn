@@ -1,0 +1,38 @@
+[gd_scene format=3 uid="uid://oc7jynxpp65w"]
+
+[ext_resource type="Script" uid="uid://dnoi4x24rnuje" path="res://planet/meadow.gd" id="1"]
+[ext_resource type="Shader" uid="uid://bh740ykwyb8cc" path="res://planet/stardust.gdshader" id="2"]
+[ext_resource type="Script" uid="uid://bejm1bucjtld8" path="res://planet/orbit.gd" id="3"]
+
+[sub_resource type="ShaderMaterial" id="Stars"]
+shader = ExtResource("2")
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("Stars")
+process_mode = 3
+radiance_size = 0
+
+[sub_resource type="Environment" id="Space"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 1
+reflected_light_source = 1
+
+[node name="FlowerPlanet" type="Node3D" unique_id=2146362151]
+script = ExtResource("3")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2129275014]
+environment = SubResource("Space")
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=2069064273]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 10)
+keep_aspect = 0
+current = true
+fov = 29.0
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1943679848]
+transform = Transform3D(0.4999979, 0.6384834, -0.58509916, 0, 0.67561334, 0.7372561, 0.86602664, -0.3686265, 0.33780527, 0, 0, 0)
+shadow_enabled = false
+
+[node name="Meadow" type="Node3D" parent="." unique_id=880622897]
+script = ExtResource("1")

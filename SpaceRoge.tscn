@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://FlowerPlanet.tscn" id="1"]
+[ext_resource type="Script" path="res://game/main.gd" id="2"]
+
+[ext_resource type="Script" path="res://game/stage.gd" id="3"]
+
+[node name="SpaceRoge" type="Node3D"]
+script = ExtResource("2")
+
+[node name="FlowerPlanet" parent="." instance=ExtResource("1")]
+interactive = false
+
+[node name="Stage" type="Node3D" parent="."]
+script = ExtResource("3")
+
+[node name="Interface" type="CanvasLayer" parent="."]
+
