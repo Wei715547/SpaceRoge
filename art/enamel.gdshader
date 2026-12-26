@@ -4,6 +4,8 @@ render_mode unshaded, cull_back, fog_disabled;
 // Blender's Pigment attribute is linear in glTF. Each UV column selects the
 // finish of a painted face while keeping the miniature on a single surface.
 uniform bool batched = false;
+uniform bool boss_model = false;
+uniform float boss_spin = 0.;
 varying vec2 state;
 varying float electric;
 uniform float flash : hint_range(0,1) = 0.;
@@ -16,6 +18,14 @@ void vertex() {
 	state = batched ? INSTANCE_CUSTOM.xy : vec2(flash,throttle);
 	electric = batched ? INSTANCE_CUSTOM.z : 0.;
 	paint = pow(max(COLOR.rgb,vec3(0.)), vec3(1./2.2));
+	// Only the outer gun ring rotates. The crown and face stay upright.
+	if (boss_model && UV.y > .93) {
+		float s = sin(boss_spin);
+		float c = cos(boss_spin);
+		mat2 spin = mat2(vec2(c,s),vec2(-s,c));
+		VERTEX.xy = spin * VERTEX.xy;
+		NORMAL.xy = spin * NORMAL.xy;
+	}
 	local = mat3(MODELVIEW_MATRIX)*VERTEX;
 	if (UV.x > .4 && UV.x < .5) {
 		float aft = clamp((-.657 - VERTEX.y) / .415, 0., 1.);

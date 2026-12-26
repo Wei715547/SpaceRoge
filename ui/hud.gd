@@ -12,6 +12,7 @@ var _message := ""
 var _left := 0.
 var _picked := ""
 var _pop := 0.
+var _boss_bar_top := false
 
 func advance(dt: float) -> void:
 	_time += dt
@@ -64,6 +65,8 @@ func _draw() -> void:
 			_results(game.run)
 	if _left > 0.:
 		var y := 602.0 if game.screen == game.Screen.ACTIVE else 670.
+		if game.screen == game.Screen.ACTIVE and _boss_bar_top:
+			y = 118.
 		var width := FACE.get_string_size(_message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+68.
 		box(Rect2(640.-width/2.,y-20,width,42), Color("111634ef"),21,BORD,2)
 		txt(Vector2(640,y),_message,21,MILK)
@@ -173,7 +176,8 @@ func _manual() -> void:
 		txt(p,table[i][0],20,MINT,.5,0,counter if i in [0,5,6,7] else strong)
 		txt(p+Vector2(70,0),table[i][1],21,MILK,0.)
 	ln(Vector2(330,364),Vector2(950,364),Color("415580"))
-	txt(Vector2(640,396),"击碎小陨石后，飞近晶石即可收集。冲刺可撞碎敌人、抵消弹幕。",19,ICE)
+	txt(Vector2(640,383),"击碎小陨石后靠近晶石即可收集。冲刺能撞碎小怪、抵消弹幕。",18,ICE)
+	txt(Vector2(640,410),"每轮第 3 分钟下陨石雨，第 6 分钟首领出现。冲刺可穿过首领。",18,SUN)
 	box(Rect2(310,426,660,148),Color("101b40"),21)
 	txt(Vector2(640,453),"击碎紫光陨石必掉一枚徽章，本局内一直保留到拾取。",20,Color("efcbff"))
 	for i in 4:
@@ -273,7 +277,8 @@ func _results(run: Sim) -> void:
 	_button(Rect2(498,533,284,49),"home","返回主菜单","",false,23)
 
 func _clock(time: float) -> String:
-	return "%02d:%02d" % [floori(time/60.),int(time)%60]
+	var secs := floori(time+.000001)
+	return "%02d:%02d" % [floori(secs/60.),secs%60]
 
 
 func _cockpit(run: Sim) -> void:
@@ -303,6 +308,8 @@ func _cockpit(run: Sim) -> void:
 			2: bomb(p,18.)
 		var s: String = ["散弹 Lv.%d"%run.level,"冲刺 %d%%"%int(run.charge*100.),"核弹 × %d"%run.bombs][i]
 		txt(p+Vector2(0,53),s,20,MILK,.5,4)
+	if not run.over:
+		_encounter(run)
 	if run.elapsed < 5. and _left <= 0.:
 		var fade := minf(1.,(5.-run.elapsed)*1.4)
 		var keys := ["WASD","左键","右键","空格","B"]
@@ -327,3 +334,77 @@ func _cockpit(run: Sim) -> void:
 			ln(pt+v*8,pt+v*18,INK,5.)
 			ln(pt+v*8,pt+v*18,MILK,2.)
 		disc(pt,2.6,SUN,INK,1.5)
+
+
+func _encounter(run: Sim) -> void:
+	if run.boss:
+		_boss_bar(run)
+		return
+	if _left <= 0.:
+		_boss_bar_top = false
+	var t := run.cycle_time()
+	var rain := t < Sim.RAIN_START + Sim.RAIN_TIME
+	var left := (Sim.RAIN_START if rain else Sim.CYCLE_TIME)-t
+	if run.rain_active:
+		left += Sim.RAIN_TIME
+	elif left <= 0. or left > 5.:
+		return
+	var tint := SUN if rain else PINK
+	var at := Vector2(1065,135)
+	box(Rect2(1037,112,212,46),Color("101538f2"),23,tint,2)
+	if rain:
+		for i in 3:
+			var head := at+Vector2((i-1)*7.,7.-6.*absf(i-1))
+			ln(head,head+Vector2(7,-12),Color("ff8241"),4.)
+			disc(head,3.8 if i == 1 else 2.8,SUN)
+		txt(Vector2(1094,134),"陨石雨" if run.rain_active else "陨石雨来袭",20,MILK,0.)
+	else:
+		_crown(at,14.)
+		txt(Vector2(1094,134),"首领来袭",20,MILK,0.)
+	txt(Vector2(1226,134),"%ds" % ceili(left),22,tint,1.,0,counter)
+
+
+func _crown(p: Vector2, r: float) -> void:
+	poly(p,r,[-1,-.54,-.42,-.2,0,-.84,.42,-.2,1,-.54,.74,.49,-.74,.49],SUN,INK,2.)
+	ln(p+Vector2(-.6,.67)*r,p+Vector2(.6,.67)*r,Color("ff9740"),r*.16)
+	poly(p,r,[0,-.36,.2,0,0,.32,-.2,0],Color("f63168"))
+
+
+func _boss_bar(run: Sim) -> void:
+	var b := run.boss
+	# Move the gauge out of the line of fire. Separate thresholds prevent
+	# the bar from flickering between edges as the player's aim moves.
+	var height := run.frame.y.dot(b.pos)
+	if height < -.37:
+		_boss_bar_top = true
+	elif height > -.14:
+		_boss_bar_top = false
+	if _boss_bar_top:
+		draw_set_transform(Vector2(0,-614))
+	var intro := b.warning > 0.
+	var hp := clampf(float(b.hp)/run.boss_max_hp,0.,1.)
+	var fill := smoothstep(0.,.86,1.-b.warning/Sim.BOSS_INTRO) if intro else hp
+	var badge := Vector2(400,667)
+	box(Rect2(403,643,510,48),INK,24,Color("934976"),2)
+	disc(badge,30.,INK,Color("ffae53"),2.)
+	disc(badge,25.,Color("6e234d"))
+	_crown(badge,19.)
+	txt(Vector2(442,666),Sim.BOSS_NAME,21,SUN,0.)
+	var width := 284.
+	var start := Vector2(540,657)
+	box(Rect2(start,Vector2(width,20)),Color("42234a"),9)
+	if fill > .002:
+		var w := width*fill
+		var color := Color("ff3860").lerp(Color("ffbd7f"),.46*b.flash)
+		box(Rect2(start,Vector2(w,20)),color,9)
+		if w > 10.:
+			box(Rect2(start+Vector2(4,2),Vector2(w-8.,5)),Color("ff9880"),3)
+	for i in range(1,10):
+		var tick := start + Vector2(width*i*.1,0)
+		ln(tick,tick+Vector2(0,20),Color(INK,.56),2.)
+	if intro:
+		txt(Vector2(865,666),"跃迁中",17,SKY)
+	else:
+		txt(Vector2(865,666),"%d%%" % ceili(hp*100.-.000001),20,MILK,.5,0,counter)
+	if _boss_bar_top:
+		draw_set_transform(Vector2.ZERO)

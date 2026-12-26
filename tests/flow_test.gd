@@ -156,6 +156,45 @@ func _loot_flow(run: Sim) -> void:
 			and not run.bodies.has(item), "Upgrade pickup affects the gun without debiting the wallet")
 	await _display_frame()
 
+func _encounter_flow(run: Sim) -> void:
+	run.elapsed = Sim.RAIN_START - DT
+	game._physics_process(DT)
+	game._process(DT)
+	_check(run.rain_active and _count("shard") == 6, "First shower group on screen")
+	await _display_frame()
+	game._physics_process(.94)
+	await _display_frame()
+	run.elapsed = Sim.CYCLE_TIME - DT
+	game._physics_process(1.4)
+	game._process(DT)
+	var stage = game.stage
+	_check(stage.portal.visible and not stage.tyrant.visible, "Vortex opens before the ship appears")
+	await _display_frame()
+	_key(KEY_B)
+	var frozen := run.elapsed
+	game._physics_process(2.)
+	game._process(.3)
+	_check(run.elapsed == frozen and stage.portal.visible and not stage.tyrant.visible, "Shop pauses arrival")
+	_key(KEY_B)
+	game._physics_process(1.)
+	game._process(DT)
+	_check(stage.portal.visible and stage.tyrant.visible, "The boss emerges through the vortex")
+	await _display_frame()
+	game._physics_process(1.57)
+	game._process(DT)
+	_check(not stage.portal.visible and stage.tyrant.visible and run.boss.windup > 0., "Boss charges after arrival")
+	await _display_frame()
+	game._physics_process(.75)
+	_check(_count("enemy_bullet") == Sim.BOSS_COUNT, "First boss volley")
+	await _display_frame()
+	run.boss.hp = 1
+	_mouse(Vector2(570,310), MOUSE_BUTTON_RIGHT)
+	game._physics_process(DT)
+	game._process(DT)
+	_check(not stage.tyrant.visible and not stage.portal.visible and run.boss == null
+			and _count("enemy_bullet") == 0 and _count("gem") == 24, "Boss defeated by nuke, gems left behind")
+	await _display_frame()
+
 func _flow() -> void:
 	_create()
 	var s = game.Screen
@@ -235,6 +274,7 @@ func _flow() -> void:
 	_check(game.screen == s.EQUIP and run.lives == 3 and run.level == 1 and run.gems == wallet
 			and run.bombs == 3 and run.bodies.is_empty() and run.score == 0, "Clean restart")
 	await _loot_flow(run)
+	await _encounter_flow(run)
 	_key(KEY_M)
 	game.free()
 	_create()

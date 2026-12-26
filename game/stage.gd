@@ -26,6 +26,9 @@ const DECOR := [
 @onready var sky: ShaderMaterial = $"../FlowerPlanet/WorldEnvironment".environment.sky.sky_material
 var models := Models.new()
 var ship := models.make("ship")
+var tyrant := models.make("boss")
+var portal := MeshInstance3D.new()
+var _event_zoom := 0.
 var shell := MeshInstance3D.new()
 var barrier := MeshInstance3D.new()
 var decor := Node3D.new()
@@ -51,6 +54,15 @@ func _ready() -> void:
 	add_child(batches)
 	batches.build(models)
 	add_child(ship)
+	tyrant.visible = false
+	add_child(tyrant)
+	portal.mesh = QuadMesh.new()
+	var vortex := ShaderMaterial.new()
+	vortex.shader = preload("res://game/portal.gdshader")
+	portal.material_override = vortex
+	portal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	portal.visible = false
+	add_child(portal)
 	var bubble := SphereMesh.new()
 	bubble.radius = .273
 	bubble.height = .546
@@ -139,6 +151,9 @@ func reset() -> void:
 	_last = Basis.IDENTITY
 	_turn = _menu_turn
 	_widen = 0.0
+	_event_zoom = 0.
+	portal.visible = false
+	tyrant.visible = false
 
 func update_view(run: Sim, dt: float, menu: bool, battle: bool) -> void:
 	elapsed += dt
@@ -157,7 +172,13 @@ func update_view(run: Sim, dt: float, menu: bool, battle: bool) -> void:
 		warp.material.set_shader_parameter("power",pulse)
 		warp.material.set_shader_parameter("direction",run.heading)
 	cam.position.x = MENU_X*blend
-	cam.fov = lerpf(PLAY_FOV + 2.4*_widen, START_FOV, blend)
+	var duel := run.boss != null and not run.over
+	var zoom := 2.6 if run.rain_active else 0.
+	if duel:
+		# Leave room for the whole hull when it crosses the upper or lower rim.
+		zoom = 3.9 + 5.5*smoothstep(.46,.84,absf(run.frame.y.dot(run.boss.pos)))
+	_event_zoom = lerpf(_event_zoom, zoom, 1.-exp(-sim_dt*3.))
+	cam.fov = lerpf(PLAY_FOV + 2.4*_widen + _event_zoom, START_FOV, blend)
 	if menu:
 		_menu_turn = _menu_turn.rotated(Vector3(.13,1.,.1).normalized(), dt*.104).orthonormalized()
 		drift += Vector2(.0028, -.001)*dt
@@ -180,6 +201,11 @@ func update_view(run: Sim, dt: float, menu: bool, battle: bool) -> void:
 	decor.visible = menu
 	batches.visible = battle and not menu
 	var flying := battle and not menu and not run.over
+	if flying and duel:
+		_pose_boss(run.boss,facing)
+	else:
+		portal.visible = false
+		tyrant.visible = false
 	if flying != _airborne:
 		_airborne = flying
 		meadow.set_flight_shadow(flying)
@@ -235,9 +261,35 @@ func _play_view(run: Sim, facing: Basis, battle: bool, dt: float) -> void:
 	for b in run.bodies:
 		if b.kind == "bullet" or b.kind == "enemy_bullet":
 			batches.put_round(b,facing,R,cam.position)
-		elif b.warning <= .64:
+		elif b != run.boss and b.warning <= .64:
 			_pose(b, facing)
 	batches.finish()
+
+func _pose_boss(b: Sim.Body, facing: Basis) -> void:
+	var n := facing*b.pos
+	var at := n*R
+	var eye := (cam.position-at).normalized()
+	var phase := 1.-b.warning/Sim.BOSS_INTRO
+	var radius := b.radius*R
+	portal.visible = phase < 1.
+	if portal.visible:
+		portal.position = at - eye*.24
+		portal.basis = Basis.looking_at(eye, Vector3.UP, true).scaled(Vector3.ONE*radius*5.1)
+		portal.material_override.set_shader_parameter("phase",phase)
+
+	var emerge := smoothstep(.51,.86,phase)
+	tyrant.visible = emerge > .001
+	if not tyrant.visible:
+		return
+	var charge := 1.-b.windup/Sim.BOSS_WINDUP if b.windup > 0. else 0.
+	var size := emerge*1.11 - .11*smoothstep(.86,1.,phase)
+	tyrant.position = at + eye*(.036*sin(b.age*3.2) - .18*(1.-emerge))
+	var look := (eye-.24*Vector3(n.x,n.y,0.)).normalized()
+	var turn := Basis.looking_at(look,Vector3.UP,true)
+	turn *= Basis(Vector3.RIGHT, -.12+.06*cos(b.age*2.))
+	turn *= Basis(Vector3.BACK, .066*sin(b.age*1.7) - 1.6*(1.-emerge))
+	tyrant.basis = turn.scaled(Vector3.ONE*radius*size)
+	models.animate(tyrant,"boss",b.age,b.flash*.32,charge)
 
 func _pose(b: Sim.Body, facing: Basis) -> void:
 	var n := facing*b.pos
@@ -246,7 +298,9 @@ func _pose(b: Sim.Body, facing: Basis) -> void:
 	var dir := facing*b.dir
 	var radius := b.radius*R
 	var fall := pow(b.warning/.64, 2.)
-	var pos := n*(R + 4.6*fall)
+	var pos := n*(R + (2.45 if b.rain else 4.6)*fall)
+	if b.rain:
+		radius *= maxf(.005,1.-smoothstep(Sim.RAIN_LIFETIME-.32,Sim.RAIN_LIFETIME,b.age))
 	var turn := Basis(dir.cross(n), dir, n)
 	var charge := 0.
 	match b.kind:

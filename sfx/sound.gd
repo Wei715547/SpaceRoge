@@ -52,7 +52,7 @@ func set_volume(level: float) -> void:
 	_player.volume_linear = clampf(level, 0.0, 1.0)
 
 
-func play(id: String) -> void:
+func play(id: String, pitch_scale := 1., gain_db := 0.) -> void:
 	if not CUES.has(id) or _player.volume_linear <= 0.0 or not _player.playing:
 		return
 	var spec: Array = CUES[id]
@@ -66,4 +66,4 @@ func play(id: String) -> void:
 		_gem_pitch = minf(1.33, _gem_pitch + 0.06) if elapsed < 360 else 1.0
 		pitch *= _gem_pitch
 	var voices := _player.get_stream_playback() as AudioStreamPlaybackPolyphonic
-	voices.play_stream(spec[0], 0.0, 0.0, pitch)
+	voices.play_stream(spec[0], 0.0, gain_db, pitch*pitch_scale)

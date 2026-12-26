@@ -7,6 +7,7 @@ const MODELS := {
 	"shard": preload("res://art/shard.glb"),
 	"spike": preload("res://art/spike.glb"),
 	"elite": preload("res://art/elite.glb"),
+	"boss": preload("res://art/boss.glb"),
 	"gem": preload("res://art/gem.glb"),
 	"points": preload("res://art/points.glb"),
 	"upgrade": preload("res://art/upgrade.glb"),
@@ -39,14 +40,18 @@ func make(kind: String) -> Node3D:
 	node.name = kind.capitalize()
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.mesh = _meshes[kind]
-	node.material_override = PAINT.duplicate() if kind == "ship" or kind == "elite" else PAINT
+	node.material_override = PAINT.duplicate() if kind in ["ship","elite","boss"] else PAINT
+	if kind == "boss":
+		node.material_override.set_shader_parameter("boss_model",true)
 	return node
 
 func animate(node: Node3D, kind: String, time: float, flash: float, boost: float) -> void:
 	var model := node as MeshInstance3D
-	if kind == "ship" or kind == "elite":
+	if kind in ["ship","elite","boss"]:
 		var mat := model.material_override as ShaderMaterial
 		mat.set_shader_parameter("throttle", clampf(boost, 0., 1.))
 		if kind == "ship":
 			mat.set_shader_parameter("flicker", sin(time*43.) + .47*sin(time*101.))
+		elif kind == "boss":
+			mat.set_shader_parameter("boss_spin", fmod(time*.54,TAU))
 		mat.set_shader_parameter("flash", clampf(flash, 0., 1.))

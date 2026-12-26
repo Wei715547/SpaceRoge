@@ -27,6 +27,20 @@ const WINDUP_TIME := .9
 const BARRAGE_COUNT := 12
 const BARRAGE_COOLDOWN := 2.45
 const ENEMY_BULLET_SPEED := .85
+const CYCLE_TIME := 360.0
+const RAIN_START := 180.0
+const RAIN_TIME := 15.0
+const RAIN_WARNING := 1.12
+const RAIN_LIFETIME := 6.4
+const RAIN_INTERVAL := 1.6
+const BOSS_INTRO := 3.0
+const BOSS_COUNT := 16
+const BOSS_WINDUP := .68
+const BOSS_PERIOD := 1.48
+const BOSS_SHOT_SPEED := .74
+const BOSS_HP := 2400
+const BOSS_NAME := "星环暴君"
+const BOSS_REWARD := 20000
 const MAX_THREATS := 38
 const MAX_POOL := 256
 const GEM_LIFETIME := 45.0
@@ -37,7 +51,7 @@ const SHIELD_CHANCE := .02
 const NUKE_DROP_LIMIT := 5
 const POINTS_BONUS := 500
 const RADII := {"rock": .102, "shard": .052, "spike": .077, "gem": .031, "bullet": .013,
-		"elite": .106, "enemy_bullet": .021, "drop": .047}
+		"elite": .106, "enemy_bullet": .021, "drop": .047, "boss": .210}
 const REWARDS := {"rock": 100, "shard": 20, "spike": 150, "elite": 1000}
 
 
@@ -59,6 +73,7 @@ class Body:
 	var distance := 0.0
 	var attracted := false
 	var glowing := false
+	var rain := false
 	var reward := ""
 
 	# Advance along a great circle and transport its tangent through the same angle.
@@ -84,8 +99,17 @@ var dash_left := 0.0
 var invulnerable := 0.0
 var charge := 1.0
 var over := false
+var boss: Body
+var boss_max_hp := 0
+var rain_active := false
 var bodies: Array[Body] = []
 
+var _rain_wave := 0
+var _rain_angle := 0.
+var _rain_cycle := -1
+var _boss_cycle := 0
+var _boss_volley := 0
+var _passing_boss := false
 var _rng := RandomNumberGenerator.new()
 # Rolling a reward must not reroll the trajectory or number of fragments.
 var _loot_rng := RandomNumberGenerator.new()
@@ -119,6 +143,15 @@ func reset(seed_value: int, gems_at_start: int) -> void:
 	invulnerable = 0.0
 	charge = 1.0
 	over = false
+	boss = null
+	boss_max_hp = 0
+	rain_active = false
+	_rain_wave = 0
+	_rain_angle = 0.
+	_rain_cycle = -1
+	_boss_cycle = 0
+	_boss_volley = 0
+	_passing_boss = false
 	while not bodies.is_empty():
 		_retire(bodies.back())
 	_recycle()
@@ -267,6 +300,7 @@ func _add(kind: String, pos: Vector3, dir: Vector3, speed: float) -> Body:
 	b.distance = 0.0
 	b.attracted = false
 	b.glowing = false
+	b.rain = false
 	b.reward = ""
 	bodies.append(b)
 	return b
@@ -302,7 +336,71 @@ func _shoot() -> void:
 	event.emit("shoot", frame.z, 0)
 
 
+func cycle_time() -> float:
+	# Epsilon keeps integer-second boundaries stable at 60 Hz.
+	return fposmod(elapsed + .000001, CYCLE_TIME)
+
+
+func _speed_progress() -> float:
+	var start := RAIN_START + RAIN_TIME
+	return clampf((cycle_time() - start) / (CYCLE_TIME - start), 0., 1.)
+
+
 func _schedule(dt: float) -> void:
+	var t := cycle_time()
+	var cycle := floori((elapsed + .000001) / CYCLE_TIME)
+	if cycle > _boss_cycle and t <= dt + .000002:
+		_boss_cycle = cycle
+		if not boss:
+			_begin_boss()
+	if boss:
+		# A long duel takes precedence over new events, without queuing them.
+		if t >= RAIN_START:
+			_rain_cycle = cycle
+		return
+	if t >= RAIN_START and t < RAIN_START + RAIN_TIME:
+		if _rain_cycle != cycle:
+			_rain_cycle = cycle
+			_clear_field(false)
+			rain_active = true
+			_rain_angle = _rng.randf_range(-PI, PI)
+			_rain_wave = 0
+			event.emit("rain_start", frame.z, cycle+1)
+		if rain_active:
+			var offset := t - RAIN_START
+			if offset < RAIN_TIME - 3. and offset >= _rain_wave * RAIN_INTERVAL:
+				_rain_burst()
+			return
+	if rain_active:
+		rain_active = false
+		_next_drop = 0.
+		_next_elite = t + 7.
+		event.emit("rain_end", frame.z, cycle+1)
+	_normal_wave(dt, t)
+
+
+func _rain_burst() -> void:
+	# A fan of parallel paths on one side of the globe. Leave one broad
+	# escape lane, changing its position between groups.
+	var bearing := _rain_angle + .56*sin(_rain_wave*1.24)
+	var toward := frame.x*cos(bearing) + frame.y*sin(bearing)
+	var side := frame.z.cross(toward)
+	var gap := _rng.randi_range(1, 5)
+	for i in 7:
+		if i == gap:
+			continue
+		var arc := _rng.randf_range(.76, 1.06)
+		var offset := (i - 3)*.179 + _rng.randf_range(-.029, .029)
+		var dir := frame.z*sin(arc) - toward*cos(arc)
+		var pos := (frame.z*cos(arc) + toward*sin(arc))*cos(offset) + side*sin(offset)
+		var b := _add("shard",pos.normalized(),dir.normalized(),_rng.randf_range(.24,.33))
+		b.rain = true
+		b.warning = RAIN_WARNING + .058*absf(i-3)
+		b.radius = .044
+	_rain_wave += 1
+
+
+func _normal_wave(dt: float, t: float) -> void:
 	_next_drop -= dt
 	if _next_drop > 0:
 		return
@@ -318,13 +416,14 @@ func _schedule(dt: float) -> void:
 	if count >= MAX_THREATS:
 		_next_drop = .4
 		return
-	var pressure := minf(elapsed / 210.0, 1.0)
-	var pair := elapsed >= 16 and _drops % (3 if elapsed > 85 else 5) == 0
-	var elite_wave := elapsed >= _next_elite and elites < 2
+	var pressure := t / CYCLE_TIME
+	var acceleration := _speed_progress()
+	var pair := t >= 16 and _drops % (3 if t > 85 else 5) == 0
+	var elite_wave := t >= _next_elite and elites < 2
 	if elite_wave:
 		_elite_waves += 1
 		pair = elites == 0 and _elite_waves % 3 == 0
-		_next_elite = elapsed + lerpf(18.0, 10.0, pressure)
+		_next_elite = t + lerpf(18.0, 10.0, pressure)
 	var angle := .68 if _drops == 0 else _rng.randf_range(-PI, PI)
 	for i in mini(2 if pair else 1, MAX_THREATS - count):
 		var toward := frame.x * cos(angle) + frame.y * sin(angle)
@@ -335,16 +434,16 @@ func _schedule(dt: float) -> void:
 		var aim := frame.z.slide(pos).normalized()
 		var b: Body
 		if elite_wave:
-			b = _add("elite", pos, aim, .44 + pressure * .28)
+			b = _add("elite", pos, aim, lerpf(.26, .36, acceleration))
 			b.hp = 12 + int(pressure * 24)
 			b.cooldown = .35
-		elif elapsed >= 18 and (_drops % 4 == 0 or _rng.randf() < pressure * .23):
-			b = _add("spike", pos, aim, .34 + pressure * .71)
+		elif t >= 18 and (_drops % 4 == 0 or _rng.randf() < pressure * .23):
+			b = _add("spike", pos, aim, lerpf(.34, .525, acceleration))
 			b.hp = 3 + int(pressure * 10)
 		else:
 			if _drops > 0:
 				aim = aim.rotated(pos, _rng.randf_range(-.62, .62))
-			b = _add("rock", pos, aim, _rng.randf_range(.18, .29) + pressure * .32)
+			b = _add("rock", pos, aim, _rng.randf_range(.16, .235) + acceleration * .07)
 			b.hp = 5 + int(pressure * 13)
 			b.glowing = _loot_rng.randf() < GLOW_CHANCE
 		b.warning = WARNING_TIME
@@ -366,9 +465,10 @@ func _advance(dt: float) -> void:
 		b.flash = maxf(0.0, b.flash - dt * 8.0)
 		if b.warning > 0.0:
 			b.warning = maxf(0.0, b.warning - dt)
-			if b.warning > 0.0:
+			if b.warning > .000001:
 				continue
-			event.emit("impact", b.pos, 0)
+			b.warning = 0.
+			event.emit("boss_ready" if b == boss else "impact", b.pos, int(b.rain))
 		match b.kind:
 			"bullet", "enemy_bullet":
 				var arc := minf(b.speed * dt, SHOT_RANGE - b.distance)
@@ -395,10 +495,16 @@ func _advance(dt: float) -> void:
 						_separate(partner, b)
 				partner = b
 				_hazards.append(b)
+			"boss":
+				_advance_boss(b, dt)
+				_hazards.append(b)
 			_:
 				if b.kind == "spike":
 					if absf(frame.z.dot(b.pos)) < .999999:
 						b.dir = frame.z.slide(b.pos).normalized()
+				elif b.rain and b.age >= RAIN_LIFETIME:
+					_retire(b)
+					continue
 				elif b.age > 24 and b.pos.dot(frame.z) < 0:
 					# Retire old drifting debris only on the far side.
 					_retire(b)
@@ -415,6 +521,62 @@ func _separate(moving: Body, fixed: Body) -> void:
 	moving.dir = moving.dir.slide(moving.pos).normalized()
 
 
+func _begin_boss() -> void:
+	_clear_field(false)
+	rain_active = false
+	_elite_waves = 0
+	_drops = 0
+	_boss_volley = 0
+	_passing_boss = false
+	boss_max_hp = BOSS_HP
+	var toward := (-frame.x + frame.y*.43).normalized()
+	var pos := (frame.z*cos(.76) + toward*sin(.76)).normalized()
+	boss = _add("boss", pos, frame.z.slide(pos).normalized(), .32)
+	boss.hp = boss_max_hp
+	boss.warning = BOSS_INTRO
+	boss.cooldown = .54
+	event.emit("boss_in", pos, _boss_cycle)
+
+
+func _advance_boss(b: Body, dt: float) -> void:
+	# Hold still once the emitters light up. Alternate a targeted spoke with
+	# a gap facing the pilot so that successive rings interleave.
+	if b.windup > 0.:
+		b.windup = maxf(0., b.windup - dt)
+		if b.windup < .000001:
+			b.windup = 0.
+			b.cooldown = BOSS_PERIOD - BOSS_WINDUP
+			_fire_ring(b, BOSS_COUNT, BOSS_SHOT_SPEED)
+			_boss_volley += 1
+		return
+	var dot := b.pos.dot(frame.z)
+	var target := frame.z.slide(b.pos)
+	if target.length_squared() > .000001:
+		b.dir = target.normalized()
+	b.cooldown = maxf(0., b.cooldown - dt)
+	if b.cooldown <= .000001 and dot >= cos(1.29) and dot < cos(.39):
+		b.windup = BOSS_WINDUP
+		b.dir = b.dir.rotated(b.pos, PI * (_boss_volley % 2) / BOSS_COUNT)
+	elif dot < cos(1.03):
+		b.travel(b.speed * dt)
+	elif dot > cos(.58):
+		b.travel(-b.speed * dt)
+	else:
+		# Slowly drift sideways along the shell between volleys.
+		b.dir = b.dir.rotated(b.pos, PI*.5)
+		b.travel(.115 * dt)
+
+
+func _fire_ring(b: Body, count: int, speed: float) -> void:
+	for i in count:
+		var dir := b.dir.rotated(b.pos, TAU * i / count)
+		var shot := _add("enemy_bullet", b.pos, dir, speed)
+		if b == boss:
+			shot.radius = .024
+		_enemy_shots.append(shot)
+	event.emit("barrage", b.pos, count)
+
+
 func _advance_elite(b: Body, dt: float) -> void:
 	# Once the windup starts, both position and firing direction lock in.
 	if b.windup > 0.0:
@@ -422,11 +584,7 @@ func _advance_elite(b: Body, dt: float) -> void:
 		if b.windup <= .000001:
 			b.windup = 0.0
 			b.cooldown = BARRAGE_COOLDOWN
-			for i in BARRAGE_COUNT:
-				var dir := b.dir.rotated(b.pos, TAU * i / BARRAGE_COUNT)
-				var shot := _add("enemy_bullet", b.pos, dir, ENEMY_BULLET_SPEED)
-				_enemy_shots.append(shot)
-			event.emit("barrage", b.pos, BARRAGE_COUNT)
+			_fire_ring(b, BARRAGE_COUNT, ENEMY_BULLET_SPEED)
 		return
 	b.cooldown = maxf(0.0, b.cooldown - dt)
 	var alignment := b.pos.dot(frame.z)
@@ -528,7 +686,7 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 				_break(b, true)
 			else:
 				b.flash = 1.0
-				event.emit("hit", b.pos, 0)
+				event.emit("hit", bullet.pos if b == boss else b.pos, 0)
 			spent = true
 			break
 		if spent or bullet.distance >= SHOT_RANGE - .000001:
@@ -542,8 +700,20 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 		elif bullet.distance >= SHOT_RANGE - .000001:
 			_retire(bullet)
 	for b in _hazards:
-		if b.hp <= 0 or not _touches(previous, frame.z, PLAYER_RADIUS, b):
+		if b.hp <= 0:
 			continue
+		if not _touches(previous, frame.z, PLAYER_RADIUS, b):
+			if b == boss:
+				_passing_boss = false
+			continue
+		if b == boss:
+			# A dash ending inside the hull must allow a safe exit.
+			if dashing or invulnerable > 0. or b.age < BOSS_INTRO + .4:
+				_passing_boss = true
+			if not _passing_boss:
+				_passing_boss = true
+				_take_hit()
+			break
 		if dashing:
 			_break(b, false)
 		elif invulnerable <= 0 and (b.kind != "shard" or b.age >= .18):
@@ -575,6 +745,9 @@ func _break(b: Body, split: bool) -> void:
 	b.hp = 0
 	_retire(b)
 	kills += 1
+	if b == boss:
+		_finish_boss(b)
+		return
 	var points: int = REWARDS[b.kind]
 	score += points
 	event.emit("break", b.pos, points)
@@ -588,18 +761,36 @@ func _break(b: Body, split: bool) -> void:
 	for i in count:
 		var dir := b.dir.rotated(b.pos, offset + TAU * i / count + _rng.randf_range(-.16, .16))
 		if fragments:
-			var shard := _add("shard", b.pos, dir, _rng.randf_range(.31, .51) + minf(elapsed / 650.0, .32))
-			shard.hp = 1 + mini(int(elapsed / 55.0), 4)
+			var shard := _add("shard", b.pos, dir, _rng.randf_range(.23, .33) + _speed_progress() * .085)
+			shard.hp = 1 + mini(int(cycle_time() / 55.0), 4)
 			shard.travel(.063)
 		else:
 			var gem := _add("gem", b.pos, dir, _rng.randf_range(.22, .46))
 			gem.travel(.03)
 
 
+func _finish_boss(b: Body) -> void:
+	# This can run inside the pellet hit loop. Only remove hostile shots,
+	# and invalidate the pending collision list before it can deal damage.
+	boss = null
+	_enemy_shots.clear()
+	for i in range(bodies.size()-1,-1,-1):
+		if bodies[i].kind == "enemy_bullet":
+			_retire(bodies[i])
+	score += BOSS_REWARD
+	_next_drop = 2.5
+	_next_elite = maxf(ELITE_START,cycle_time()+8.)
+	for i in 24:
+		var dir := b.dir.rotated(b.pos, TAU * i / 24.)
+		var gem := _add("gem", b.pos, dir, _rng.randf_range(.36,.74))
+		gem.travel(.045)
+	event.emit("boss_defeated", b.pos, BOSS_REWARD)
+
+
 func _clear_field(bomb: bool) -> void:
 	for i in range(bodies.size() - 1, -1, -1):
 		var b := bodies[i]
-		if b.kind == "gem" or b.kind == "drop":
+		if b.kind == "gem" or b.kind == "drop" or b == boss:
 			continue
 		if bomb and (b.kind == "bullet" or frame.z.dot(b.pos) < cos(BOMB_RADIUS) - .000001):
 			continue
@@ -608,3 +799,9 @@ func _clear_field(bomb: bool) -> void:
 		else:
 			_retire(b)
 	_next_drop = 1.05
+	# A real or shield-triggered nuke damages the boss at most once.
+	if bomb and boss and boss.warning <= 0. and frame.z.dot(boss.pos) >= cos(BOMB_RADIUS) - .000001:
+		boss.hp -= roundi(boss_max_hp * .10)
+		boss.flash = 1.
+		if boss.hp <= 0:
+			_break(boss, false)

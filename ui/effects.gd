@@ -10,6 +10,7 @@ const CYAN := Color("2ee4ff")
 const DURATIONS := {
 	"hit": .17, "impact": .32, "break": .71, "gem": .64, "dash": Sim.DASH_TIME + .2,
 	"bomb": .73, "death": .81, "barrage": .32, "ready": .29,
+	"boss_defeated": 1.28, "boss_ready": .6,
 	"upgrade": .97, "points": .92, "nuke": .97, "shield": .97, "shield_break": .6,
 }
 
@@ -96,6 +97,8 @@ func _draw() -> void:
 	_facing = run.frame.transposed()
 	_center = _project(Vector3.BACK)
 	_px = 360.*Stage.R / tan(deg_to_rad(stage.cam.fov)*.5)
+	if run.boss and not run.over:
+		_boss_direction(_facing*run.boss.pos)
 	for b in run.bodies:
 		if b.warning <= 0. and b.windup <= 0.:
 			continue
@@ -105,7 +108,9 @@ func _draw() -> void:
 		var scale_px := _px / (stage.cam.position.z - n.z*Stage.R)
 		if b.windup > 0.:
 			_windup(b, n, scale_px)
-		else:
+		elif b.rain:
+			_rain_warning(b,n,b.radius*scale_px)
+		elif b != run.boss:
 			_warning(b, _project(n), b.radius*scale_px)
 	for e in _bursts:
 		_draw_burst(e)
@@ -136,23 +141,64 @@ func _draw() -> void:
 func _project(n: Vector3) -> Vector2:
 	return stage.cam.unproject_position(n * Stage.R)
 
+func _boss_direction(n: Vector3) -> void:
+	# An edge indicator helps find the boss again after crossing the globe.
+	if n.z > -.24:
+		return
+	var d := Vector2(n.x,-n.y).normalized()
+	if d == Vector2.ZERO:
+		d = Vector2.UP
+	var p := _center + d*(256.+4.*cos(run.elapsed*5.))
+	var side := d.orthogonal()*12.
+	var arrow := PackedVector2Array([p+14.*d,p-8.*d+side,p-3.*d,p-8.*d-side,p+14.*d])
+	draw_polyline(arrow,INK,6.,true)
+	draw_colored_polygon(arrow.slice(0,4),PINK)
+	txt(p-30.*d,"BOSS",16,SUN,.5,5,counter)
+
+func _rain_warning(b: Sim.Body, n: Vector3, radius: float) -> void:
+	var p := _project(n)
+	var left := b.warning
+	var out := _center.direction_to(p)
+	var r := (radius + 5.)*(1.+.08*cos(left*19.))
+	var path := PackedVector2Array()
+	for i in 7:
+		var d := Vector2.UP.rotated(i*TAU/6.)*r
+		path.append(p + d - out*d.dot(out)*.31)
+	draw_colored_polygon(path.slice(0,6),Color("8e411996"))
+	draw_polyline(path,Color(ORANGE,.45),10.,true)
+	draw_polyline(path,INK,6.,true)
+	draw_polyline(path,SUN,3.,true)
+	if left > .22:
+		disc(p,3.5,MILK,SUN,2.)
+	if left < .64 and n.z > 0.:
+		var fall := pow(left/.64,2.)
+		var head := stage.cam.unproject_position(n*(Stage.R+2.45*fall))
+		var tail := head + out*(28.+110.*left)
+		var streak := PackedVector2Array([head+out*radius*.42,tail])
+		var alpha := smoothstep(.02,.21,left)
+		draw_polyline_colors(streak,PackedColorArray([Color(ORANGE,.92*alpha),Color(ORANGE,0.)]),12.,true)
+		draw_polyline_colors(streak,PackedColorArray([Color(MILK,alpha),Color(SUN,0.)]),4.,true)
+
 func _windup(b: Sim.Body, n: Vector3, scale_px: float) -> void:
 	var center := _project(n)
-	var progress := 1.-b.windup/Sim.WINDUP_TIME
+	var leader := b == run.boss
+	var count := Sim.BOSS_COUNT if leader else Sim.BARRAGE_COUNT
+	var progress := 1.-b.windup/(Sim.BOSS_WINDUP if leader else Sim.WINDUP_TIME)
 	var r := b.radius*scale_px
-	var ring := r*(1.76-.57*progress)
+	var ring := r*(1.32-.28*progress) if leader else r*(1.76-.57*progress)
 	var alpha := .48 + .5*progress
 	arc(center,ring,1., Color(INK,.78), 5.)
 	arc(center,ring,progress, Color(PLASMA,alpha), 3.)
-	for i in Sim.BARRAGE_COUNT:
-		var tangent := (_facing*b.dir).rotated(n,TAU*i/Sim.BARRAGE_COUNT)
+	for i in count:
+		var tangent := (_facing*b.dir).rotated(n,TAU*i/count)
 		var bearing := _project(n+tangent*.17)-center
 		var point := center+bearing.normalized()*ring
 		var to := point + bearing*(.13+.22*progress)
 		ln(point,to,Color(INK,.85),4.)
 		ln(point,to,Color(PLASMA,alpha),2.)
 		disc(point,2.+progress*1.3,MILK,PLASMA,1.5)
-	sparkle(center, r*.42*progress, Color(MILK,alpha))
+	if not leader:
+		sparkle(center, r*.42*progress, Color(MILK,alpha))
 
 func _warning(b: Sim.Body, p: Vector2, radius: float) -> void:
 	var left := b.warning
@@ -266,12 +312,27 @@ func _draw_burst(e: Burst) -> void:
 			_spray(p, t, 39., 4, e.phase, SUN)
 			if t < .98:
 				sparkle(p,19.*(1.-t),MILK)
+		"boss_ready":
+			arc(p,84.+108.*sqrt(t),1.,Color(CYAN,.86*(1.-t)),8.*(1.-t))
+			_spray(p,t,159.,16,e.phase,SKY)
+		"boss_defeated":
+			arc(p,74.+177.*sqrt(t),1.,Color(PLASMA,.9*(1.-t)),10.*(1.-t))
+			_spray(p,t,211.,26,e.phase,SUN)
+			for i in 5:
+				var u := (t-i*.095)/.48
+				if u >= 0. and u < 1.:
+					var q := p+Vector2.UP.rotated(i*2.4+e.phase)*sin(i*1.43)*72.
+					var tint := PLASMA if i%2 else ORANGE
+					_pop(q,65.+26.*sqrt(u),u,e.phase+i,tint)
+					_spray(q,u,111.,8,e.phase+i,tint)
 		"barrage":
-			arc(p,31.+44.*sqrt(t),1.,Color(PLASMA,.75*(1.-t)),6.*(1.-t)+.5)
-			_spray(p,t,54.,8,e.phase,PLASMA)
+			var start := 77. if e.value == Sim.BOSS_COUNT else 31.
+			arc(p,start+44.*sqrt(t),1.,Color(PLASMA,.75*(1.-t)),6.*(1.-t)+.5)
+			_spray(p,t,start+23.,8,e.phase,PLASMA)
 		"impact":
-			arc(p,33.+42.*sqrt(t),1.,Color(SUN,.94*(1.-t)),5.*(1.-t))
-			_spray(p,t,66.,7,e.phase,ORANGE)
+			var small := e.value == 1
+			arc(p,(16.+22.*sqrt(t)) if small else (33.+42.*sqrt(t)),1.,Color(SUN,.94*(1.-t)),5.*(1.-t))
+			_spray(p,t,35. if small else 66.,4 if small else 7,e.phase,ORANGE)
 		"gem":
 			if t < .59:
 				_spray(p,t/.59,38.,5,e.phase,MINT)

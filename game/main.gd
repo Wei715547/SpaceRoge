@@ -204,6 +204,11 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 	match id:
 		"upgrade", "nuke", "shield": sound.play("buy")
 		"points": sound.play("gem")
+		"boss_in": sound.play("charge",.54)
+		"boss_ready": sound.play("impact",.63)
+		"boss_defeated": sound.play("bomb",.74)
+		"impact": sound.play(id,1.14 if value else 1.,-6. if value else 0.)
+		"barrage": sound.play(id,.82 if value == Sim.BOSS_COUNT else 1.)
 		_: sound.play(id)
 	fx.on_event(id, pos, value)
 	if id == "bomb":
@@ -214,6 +219,8 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 			bank = run.gems
 			if _save_at <= 0.:
 				_save_at = run.elapsed + 1.8
+		"boss_defeated":
+			hud.notice("击破%s   +%d" % [Sim.BOSS_NAME, value],2.1)
 		"shield_break":
 			hud.notice("护盾破碎   ·   触发核爆", 1.15)
 		"death":
