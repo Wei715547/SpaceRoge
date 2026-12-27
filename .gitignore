@@ -1,4 +1,10 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
-/build/
+
+# Track the WeChat mini game and its importable archive.
+/build/*
+!/build/.gdignore
+!/build/wechat/
+!/build/wechat.zip
+/build/wechat/project.private.config.json

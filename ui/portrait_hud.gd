@@ -1,6 +1,32 @@
 extends "res://ui/portrait_menus.gd"
 ## Touch controls and HUD use local points in a centered 720-unit column.
 
+var _capsule_bottom := 0.
+
+
+func _ready() -> void:
+	super._ready()
+	if OS.has_feature("wechat"):
+		resized.connect(_measure_capsule)
+		_measure_capsule()
+
+
+func _measure_capsule() -> void:
+	# Both WeChat measurements use logical pixels. The portrait HUD spans
+	# the full height of the viewport even on wide tablet screens.
+	_capsule_bottom = 0.
+	var bridge := JavaScriptBridge.get_interface("godotMiniGameBridgeV1")
+	if not bridge:
+		return
+	var menu = JSON.parse_string(bridge.getMenuButtonRect())
+	var info = JSON.parse_string(bridge.getWindowInfo())
+	if menu is Dictionary and info is Dictionary:
+		var height := float(info.get("windowHeight", 0.))
+		var bottom := float(menu.get("bottom", 0.))
+		if height > 0. and bottom > 0. and bottom < height * .25:
+			_capsule_bottom = bottom * size.y / height
+
+
 func hit(p: Vector2) -> String:
 	var id := super.hit(p)
 	if id == "dash" or id == "nuke":
@@ -25,7 +51,7 @@ func _notice() -> void:
 
 func _cockpit(run: Sim) -> void:
 	var extra := clampf(size.y-1280.,0.,320.)
-	var y := 71.+extra*.33
+	var y := maxf(71.+extra*.33, _capsule_bottom + 38. + 14.)
 	var info_y := y+minf(80.,62.+extra*.08)
 	box(Rect2(32,y-28,115,56),Color("101740dc"),28,BORD,2)
 	heart(Vector2(64,y),19.)

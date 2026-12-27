@@ -13,6 +13,8 @@
 - `SpaceRoge.tscn` 是默认入口。打开 `Portrait.tscn` 按 F6 可直接试竖屏。两个入口使用同一战斗场景和本机存档。
 - `FlowerPlanet.tscn` 是可以单独按 F6 运行的草地星球预览，支持拖动旋转和滚轮缩放。选中 Meadow 可调整随机种子和植被数量，点击“重新生成草地”预览。
 
+微信小游戏竖屏版在 `build/wechat`，用微信开发者工具按「小游戏」导入该目录。重新导出、测试号和分包说明见 [微信构建说明](tools/wechat/README.md)。
+
 [陨石雨与首领战演示](previews/Cycle.mp4) · [陨石雨](previews/Rain.png) · [星环暴君](previews/Boss.png) · [模型图鉴](previews/models.png) · [道具图示](previews/Loot.png) · [拾取与破盾演示](previews/Loot.mp4) · [精英波次演示](previews/SpaceRoge.mp4) · [音效试听](previews/Sound.mp3)
 
 演示由 Godot 实际渲染，使用独立存档和预设操作。横竖屏战斗演示录制于调整周期之前，当前时间表见下方「五分钟循环」。道具演示集中展示四种奖励，精英演示从 30 秒的波次开始。正常出击从 0 秒开始，奖励随机出现。
