@@ -4,6 +4,7 @@ uniform vec2 drift = vec2(0.);
 uniform vec2 planet_xy = vec2(0.);
 uniform float planet_r = .738;
 uniform vec2 screen_span = vec2(3.555556,2.);
+uniform vec2 screen_uv_scale = vec2(1.);
 
 float hash(vec2 p) {
 	vec3 h = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
@@ -48,7 +49,7 @@ void sky() {
 	if (AT_CUBEMAP_PASS) {
 		COLOR = vec3(.06,.1,.24);
 	} else {
-		vec2 xy = (SCREEN_UV-.5)*screen_span*vec2(1.,-1.);
+		vec2 xy = (SCREEN_UV*screen_uv_scale-.5)*screen_span*vec2(1.,-1.);
 		vec2 p = xy + drift*.36;
 		float n = cloud(p*1.84 + 16.75);
 		float w = cloud(p*.93-8.2);

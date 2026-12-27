@@ -61,6 +61,11 @@ func layout(bounds: Vector2, tall: bool) -> void:
 	portrait = tall
 	warp.size = bounds
 	sky.set_shader_parameter("screen_span",bounds/360.)
+	# The 4.7 WeChat template supplies pixel coordinates to sky shaders.
+	# Use the render target size here, independent of logical HUD units and DPR.
+	if OS.has_feature("wechat") and Engine.get_version_info().hex < 0x040800:
+		var pixels := Vector2(get_window().size).max(Vector2.ONE)
+		sky.set_shader_parameter("screen_uv_scale", Vector2.ONE / pixels)
 
 func _ready() -> void:
 	cam.keep_aspect = Camera3D.KEEP_HEIGHT
