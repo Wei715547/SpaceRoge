@@ -4,16 +4,28 @@
 
 ## 启动
 
-本机可双击 `Play SpaceRoge.cmd`。启动器调用 G 盘现有的 Godot 4.8，移动引擎后请直接用 Godot 4.8 导入 `project.godot`，按 F5 运行。游戏采用 GL Compatibility 渲染，默认窗口为 1280 × 720。
+双击 `Play SpaceRoge.cmd` 启动横屏版，双击 `Play Portrait.cmd` 试用竖屏版。桌面独立窗口中可以按 **V** 切换，也可以点首页音量键旁边的屏幕图标。调整窗口比例时界面自动切换，当前战斗、装备和分数保持不变。
 
-- `SpaceRoge.tscn` 是游戏入口。
+启动器调用 G 盘现有的 Godot 4.8。移动引擎后请直接用 Godot 4.8 导入 `project.godot`，按 F5 运行。游戏采用 GL Compatibility 渲染。
+
+- `SpaceRoge.tscn` 是默认入口。打开 `Portrait.tscn` 按 F6 可直接试竖屏。两个入口使用同一战斗场景和本机存档。
 - `FlowerPlanet.tscn` 是可以单独按 F6 运行的草地星球预览，支持拖动旋转和滚轮缩放。选中 Meadow 可调整随机种子和植被数量，点击“重新生成草地”预览。
 
 [陨石雨与首领战演示](previews/Cycle.mp4) · [陨石雨](previews/Rain.png) · [星环暴君](previews/Boss.png) · [模型图鉴](previews/models.png) · [道具图示](previews/Loot.png) · [拾取与破盾演示](previews/Loot.mp4) · [精英波次演示](previews/SpaceRoge.mp4) · [音效试听](previews/Sound.mp3)
 
 演示由 Godot 实际渲染，使用独立存档和预设操作。首领战演示使用满级散弹，录制了 3 分钟和 6 分钟附近的两段战斗，中间跳过常规刷怪。道具演示集中展示四种奖励，精英演示从 30 秒的波次开始。正常出击从 0 秒开始，奖励随机出现。
 
-## 操作
+## 竖屏操作
+
+[竖屏实机演示](previews/Portrait.mp4) · [单摇杆战斗](previews/Portrait.png) · [首领战](previews/PortraitBoss.png)
+
+演示使用独立存档和模拟触点，展示开局购买、自动开火、陨石雨与首领战，剪去了中间的等待时间。
+
+- 拖动左下摇杆飞行。轻推慢移，推到底全速，松手停止。飞船自动瞄准进入射程的威胁并开火，青色标记表示当前目标。近身敌人优先，预警、敌弹和掉落物不参与锁定。
+- 右下角点按冲刺和核弹。移动时冲刺沿摇杆方向，静止时沿机头方向。按住摇杆时可以用另一根手指放技能。
+- 点右上角的购物袋打开补给站，点暂停可静音或返回主页。电脑试用时可用鼠标拖动摇杆，也可用 WASD 移动、空格冲刺、鼠标右键放核弹。
+
+## 横屏操作
 
 | 按键 | 用途 |
 | --- | --- |
@@ -82,6 +94,8 @@
 ## 调整与验证
 
 - 球面运动、武器、掉落和刷怪在 `game/simulation.gd`。初始晶石和存档在 `game/main.gd`。
+- `ui/LandscapeUI.tscn` 和 `ui/PortraitUI.tscn` 分别负责横竖屏布局。竖屏以 720 × 1280 为基准，长屏沿高度扩展。`input/` 中的脚本分别处理键鼠、摇杆和自动瞄准。
+- `export_presets.cfg` 提供 Desktop（Windows）和 Portrait（Web，带 `portrait` 特性）两个导出预设。完整导出需安装匹配的 Godot 模板。微信和抖音小游戏的宿主接入、平台打包和真机验证另行处理。
 - `game/stage.gd` 控制镜头和飞船姿态。`art/models.gd` 读取 GLB 网格，`game/batches.gd` 按模型批量绘制陨石、敌人、晶石和弹道。界面和提示特效在 `ui/`。
 - 运行模型在 [art](art/)，Blender 分件源文件在 [art/source](art/source/)，[编辑和导出说明](art/source/README.md)包含顶点色与材质约定。Godot 跳过源文件和预览目录，避免把它们打进游戏包。
 - [sfx](sfx/) 内的 17 个短音效由 OpenAI Sound 生成并离线剪辑、混音。运行时由 `sfx/sound.gd` 触发采样播放，支持多声部、重复音效间隔与轻微变调。
@@ -96,6 +110,9 @@ $engine = 'G:\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe'
 & $engine --headless --script res://tests/simulation_test.gd
 & $engine --headless --script res://tests/loot_test.gd
 & $engine --headless --script res://tests/cycle_test.gd
+& $engine --headless --script res://tests/auto_aim_test.gd
+& $engine --headless --script res://tests/portrait_test.gd
 & $engine --headless --script res://tests/flow_test.gd
 & $engine --audio-driver Dummy --script res://tests/flow_test.gd
+& $engine --audio-driver Dummy --resolution 405x720 --script res://tests/portrait_test.gd
 ```

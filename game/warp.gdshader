@@ -3,13 +3,15 @@ render_mode unshaded, blend_disabled;
 // Active only during a roll. Ship and center are kept clear, UI is drawn later.
 uniform sampler2D scene : hint_screen_texture, filter_linear, repeat_disable;
 uniform vec2 direction = vec2(0.,-1.);
+uniform vec2 origin = vec2(.5);
 uniform float power = 0.;
 
 void fragment() {
-	vec2 p = SCREEN_UV - .5;
-	float r = length(p * vec2(1.7778,1.));
+	vec2 p = SCREEN_UV - origin;
+	vec2 axis = max(SCREEN_PIXEL_SIZE.x, SCREEN_PIXEL_SIZE.y) / SCREEN_PIXEL_SIZE;
+	float r = length(p * axis);
 	float s = power*smoothstep(.045,.35,r);
-	vec2 shift = s * (.034*p + direction*vec2(.009,.016));
+	vec2 shift = s * (.034*p + direction*.016/axis);
 	vec3 c0 = texture(scene,SCREEN_UV).rgb;
 	vec3 c1 = texture(scene,SCREEN_UV-shift*.34).rgb;
 	vec3 c2 = texture(scene,SCREEN_UV-shift*.7).rgb;

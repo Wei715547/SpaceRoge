@@ -96,7 +96,7 @@ func _draw() -> void:
 		return
 	_facing = run.frame.transposed()
 	_center = _project(Vector3.BACK)
-	_px = 360.*Stage.R / tan(deg_to_rad(stage.cam.fov)*.5)
+	_px = stage.focal_px*Stage.R
 	if run.boss and not run.over:
 		_boss_direction(_facing*run.boss.pos)
 	for b in run.bodies:
@@ -236,9 +236,9 @@ func _warning(b: Sim.Body, p: Vector2, radius: float) -> void:
 	if not falling:
 		draw_colored_polygon(path.slice(0,6),Color(INK,.54))
 		draw_colored_polygon(path.slice(0,6),Color(hue,.21+.22*pulse))
-		# The shell extends a few pixels past the top and bottom of the window.
+		# Keep the glyph readable at either edge on narrow phones.
 		var glyph := minf(r*stretch,maxf(10.,(minf(p.y, size.y-p.y)+r*stretch-9.)*.79))
-		var at := Vector2(p.x,clampf(p.y,.56*glyph+3.,size.y-.51*glyph-3.))
+		var at := p.clamp(Vector2(.14,.56)*glyph+Vector2.ONE*3.,size-Vector2(.14,.51)*glyph-Vector2.ONE*3.)
 		poly(at,glyph,[-.131,-.55,.131,-.55,.088,.12,-.088,.12],light,INK,2.)
 		disc(at+Vector2.DOWN*.374*glyph, glyph*.127, light, INK, 2.)
 	draw_polyline(path, Color(hue,.28),16.,true)
@@ -277,7 +277,8 @@ func _reward(e: Burst) -> void:
 		txt(q+Vector2(12.,0.),"+"+str(e.value),20,Color(MINT,alpha),0.,5,counter)
 	else:
 		var q := e.text_at + Vector2(8.*sin(e.phase),-32.-48.*t)
-		q.y = clampf(q.y,18.,700.)
+		q.y = clampf(q.y,18.,size.y-20.)
+		q.x = clampf(q.x,30.,size.x-30.)
 		txt(q,"+"+str(e.value),21 if e.value > 20 else 17,Color(MILK,alpha),.5,5,counter)
 
 func _draw_burst(e: Burst) -> void:

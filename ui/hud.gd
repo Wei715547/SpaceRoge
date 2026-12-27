@@ -64,12 +64,15 @@ func _draw() -> void:
 		game.Screen.RESULT:
 			_results(game.run)
 	if _left > 0.:
-		var y := 602.0 if game.screen == game.Screen.ACTIVE else 670.
-		if game.screen == game.Screen.ACTIVE and _boss_bar_top:
-			y = 118.
-		var width := FACE.get_string_size(_message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+68.
-		box(Rect2(640.-width/2.,y-20,width,42), Color("111634ef"),21,BORD,2)
-		txt(Vector2(640,y),_message,21,MILK)
+		_notice()
+
+func _notice() -> void:
+	var y := 602.0 if game.screen == game.Screen.ACTIVE else 670.
+	if game.screen == game.Screen.ACTIVE and _boss_bar_top:
+		y = 118.
+	var width := FACE.get_string_size(_message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+68.
+	box(Rect2(640.-width/2.,y-20,width,42), Color("111634ef"),21,BORD,2)
+	txt(Vector2(640,y),_message,21,MILK)
 
 func _round_button(p: Vector2, id: String, symbol: String, r := 23.) -> void:
 	_buttons[id] = Rect2(p-Vector2.ONE*(r+4),Vector2.ONE*(r+4)*2.)
@@ -119,6 +122,14 @@ func _home() -> void:
 	_round_button(Vector2(1151,48),"mute","mute" if game.muted else "speaker")
 	_round_button(Vector2(1220,48),"quit","exit")
 	_wallet(Vector2(36,36),game.bank)
+	if game._can_resize():
+		_rotation_button(Vector2(1082,48),23.,true)
+
+func _rotation_button(p: Vector2, r: float, tall: bool) -> void:
+	_round_button(p,"rotate","",r)
+	var dims := Vector2(.7,1.17)*r if tall else Vector2(1.24,.78)*r
+	box(Rect2(p-dims*.5,dims),INK,5,MILK,2)
+	ln(p+Vector2(-r*.11,dims.y*.28),p+Vector2(r*.11,dims.y*.28),MINT,2.5)
 
 func _menu_comets() -> void:
 	# Twin jet ribbons start just beyond the two exhaust nozzles and curve
@@ -381,6 +392,12 @@ func _boss_bar(run: Sim) -> void:
 		_boss_bar_top = false
 	if _boss_bar_top:
 		draw_set_transform(Vector2(0,-614))
+	_draw_boss_meter(run)
+	if _boss_bar_top:
+		draw_set_transform(Vector2.ZERO)
+
+func _draw_boss_meter(run: Sim) -> void:
+	var b := run.boss
 	var intro := b.warning > 0.
 	var hp := clampf(float(b.hp)/run.boss_max_hp,0.,1.)
 	var fill := smoothstep(0.,.86,1.-b.warning/Sim.BOSS_INTRO) if intro else hp
@@ -406,5 +423,3 @@ func _boss_bar(run: Sim) -> void:
 		txt(Vector2(865,666),"跃迁中",17,SKY)
 	else:
 		txt(Vector2(865,666),"%d%%" % ceili(hp*100.-.000001),20,MILK,.5,0,counter)
-	if _boss_bar_top:
-		draw_set_transform(Vector2.ZERO)

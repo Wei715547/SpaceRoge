@@ -10,4 +10,8 @@ if not exist "%~dp0.godot\imported\dive.ttf-*.fontdata" (
     "%ENGINE%" --headless --path "%~dp0." --import
     if errorlevel 1 exit /b 1
 )
-start "" "%ENGINE%" --path "%~dp0."
+if /I "%~1"=="portrait" (
+    start "" "%ENGINE%" --path "%~dp0." res://Portrait.tscn
+) else (
+    start "" "%ENGINE%" --path "%~dp0."
+)

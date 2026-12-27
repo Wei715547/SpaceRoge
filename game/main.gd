@@ -2,17 +2,29 @@ extends Node3D
 
 const Sim := preload("res://game/simulation.gd")
 const Hud := preload("res://ui/hud.gd")
+const LANDSCAPE_UI := preload("res://ui/LandscapeUI.tscn")
+const PORTRAIT_UI := preload("res://ui/PortraitUI.tscn")
+const Desktop := preload("res://input/desktop.gd")
+const Joystick := preload("res://input/joystick.gd")
+const AutoAim := preload("res://input/auto_aim.gd")
 const Sound := preload("res://sfx/sound.gd")
 const Effects := preload("res://ui/effects.gd")
 const START_GEMS := 212
-const CENTER := Vector2(640,360)
+const WIDE := Vector2i(1280,720)
+const TALL := Vector2i(720,1280)
 enum Screen { HOME, GUIDE, EQUIP, ACTIVE, PAUSE, SHOP, EXPLODING, RESULT }
 
+@export var start_portrait := false
 @onready var stage := $Stage
 var save_path := "user://flight.cfg"
 var run := Sim.new()
 var screen := Screen.HOME
-var hud := Hud.new()
+var hud: Hud
+var portrait := false
+var stick := Joystick.new()
+var auto_aim := AutoAim.new()
+var _laying_out := false
+var _landscape_size := WIDE
 var sound := Sound.new()
 var fx := Effects.new()
 var bank := START_GEMS
@@ -32,27 +44,104 @@ var _closing := false
 var _owns_window := false
 
 func _ready() -> void:
-	get_window().min_size = Vector2i(800,450)
 	var data := ConfigFile.new()
 	if data.load(save_path) == OK:
 		bank = maxi(0, int(data.get_value("flight", "gems", START_GEMS)))
 		best = maxi(0, int(data.get_value("flight", "record", 0)))
 		muted = bool(data.get_value("options", "muted", false))
 	run.reset(randi(), bank)
-	stage.update_view(run, 0., true, false)
 	add_child(sound)
 	sound.set_volume(0.0 if muted else 1.0)
 	fx.run = run
 	fx.stage = stage
 	$Interface.add_child(fx)
-	hud.game = self
-	$Interface.add_child(hud)
+	var win := get_window()
+	win.min_size = Vector2i(320,320)
+	if win.size.x > win.size.y:
+		_landscape_size = win.size
+	var tall := start_portrait or OS.has_feature("portrait") or OS.has_feature("mobile") or win.size.y > win.size.x
+	if tall and win.size.x > win.size.y and _can_resize():
+		_resize_preview(true)
+	_layout(tall)
+	win.size_changed.connect(_on_resize)
+	stage.update_view(run, 0., true, false)
 	run.event.connect(_event)
 	_switch(Screen.HOME)
 	if get_tree().current_scene == self and get_tree().auto_accept_quit:
 		_owns_window = true
 		get_tree().auto_accept_quit = false
 		get_window().close_requested.connect(_close)
+
+
+func _can_resize() -> bool:
+	return not OS.has_feature("mobile") and not OS.has_feature("web") and DisplayServer.get_name() != "headless"
+
+
+func _resize_preview(tall: bool) -> void:
+	var win := get_window()
+	var bounds := DisplayServer.screen_get_usable_rect(win.current_screen)
+	if win.mode != Window.MODE_WINDOWED:
+		win.mode = Window.MODE_WINDOWED
+	if tall:
+		_landscape_size = win.size
+		var unit := maxi(30,mini(60,int((bounds.size.y-80)/16.)))
+		win.size = Vector2i(9,16)*unit
+	else:
+		win.size = _landscape_size.min(bounds.size-Vector2i(8,60))
+	win.position = bounds.position + (bounds.size-win.size)/2
+
+
+func _on_resize() -> void:
+	if _laying_out:
+		return
+	var pixels := get_window().size
+	if pixels.x <= 0 or pixels.y <= 0:
+		return
+	_layout(pixels.y > pixels.x or OS.has_feature("portrait") or OS.has_feature("mobile"))
+
+
+func _layout(tall: bool) -> void:
+	# Keep the longer axis on tall phones. Wide tablets center the same
+	# 720-unit control column without changing the combat field of view.
+	_laying_out = true
+	var win := get_window()
+	win.content_scale_size = TALL if tall else WIDE
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND if tall else Window.CONTENT_SCALE_ASPECT_KEEP
+	var canvas := Vector2(WIDE)
+	if tall:
+		canvas = get_viewport().get_visible_rect().size.max(Vector2(TALL))
+	if not hud or tall != portrait:
+		if hud:
+			hud.hide()
+			hud.queue_free()
+		portrait = tall
+		hud = (PORTRAIT_UI if tall else LANDSCAPE_UI).instantiate() as Hud
+		hud.game = self
+		$Interface.add_child(hud)
+		_clear_controls()
+		fx.reset()
+		hud.enter()
+	_update_cursor()
+	hud.size = Vector2(TALL.x,canvas.y) if tall else canvas
+	hud.position = Vector2((canvas.x-hud.size.x)*.5,0.)
+	stick.layout(canvas.y)
+	fx.size = canvas
+	stage.layout(canvas,tall)
+	hud.queue_redraw()
+	_laying_out = false
+
+
+func _update_cursor() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if screen == Screen.ACTIVE and not portrait else Input.MOUSE_MODE_VISIBLE
+
+
+func _clear_controls() -> void:
+	_fire = false
+	_tap = false
+	_dash = false
+	_bomb = false
+	stick.reset()
+	auto_aim.reset()
 
 func _persist() -> void:
 	var data := ConfigFile.new()
@@ -80,11 +169,8 @@ func _exit_tree() -> void:
 
 func _switch(target: Screen) -> void:
 	screen = target
-	_fire = false
-	_tap = false
-	_dash = false
-	_bomb = false
-	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if screen == Screen.ACTIVE else Input.MOUSE_MODE_VISIBLE
+	_clear_controls()
+	_update_cursor()
 	fx.visible = screen in [Screen.ACTIVE, Screen.PAUSE, Screen.SHOP, Screen.EXPLODING]
 	hud.enter()
 	if screen == Screen.PAUSE:
@@ -125,12 +211,25 @@ func _trade(id: String) -> void:
 func action(id: String) -> void:
 	if id == "" or _closing:
 		return
+	if id == "dash" or id == "nuke":
+		if screen == Screen.ACTIVE:
+			if id == "dash":
+				_dash = true
+			elif run.bombs > 0:
+				_bomb = true
+			else:
+				hud.notice("核弹已用完")
+				sound.play("deny")
+		return
 	if id in ["gun","bomb","life"] and screen in [Screen.EQUIP, Screen.SHOP]:
 		_trade(id)
 		return
 	if id != "launch" and id != "mute":
 		sound.play("click")
 	match id:
+		"rotate":
+			if _can_resize():
+				_resize_preview(not portrait)
 		"mute":
 			muted = not muted
 			sound.set_volume(0.0 if muted else 1.0)
@@ -157,8 +256,25 @@ func action(id: String) -> void:
 				Screen.ACTIVE: _switch(Screen.PAUSE)
 
 func _input(ev: InputEvent) -> void:
+	# Physical touch and mouse are handled directly. Ignore the duplicate
+	# mouse click generated from the first finger by the engine.
+	if ev.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if ev is InputEventScreenTouch:
+		pointer = ev.position - hud.position
+		if ev.pressed and not ev.canceled:
+			_press(ev.index)
+		else:
+			stick.release(ev.index)
+			pointer = Vector2(-100,-100)
+		return
+	if ev is InputEventScreenDrag:
+		stick.drag(ev.index,ev.position-hud.position)
+		return
 	if ev is InputEventMouse:
-		pointer = ev.position
+		pointer = ev.position - hud.position
+		if portrait and ev is InputEventMouseMotion:
+			stick.drag(Joystick.MOUSE,pointer)
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.keycode:
 			KEY_ESCAPE: action("back")
@@ -177,28 +293,33 @@ func _input(ev: InputEvent) -> void:
 					Screen.SHOP, Screen.PAUSE: action("resume")
 					Screen.GUIDE: action("back")
 			KEY_M: action("mute")
+			KEY_V: action("rotate")
 			KEY_SPACE:
-				if screen == Screen.ACTIVE:
-					_dash = true
+				action("dash")
 			KEY_F11:
 				var win := get_window()
 				win.mode = Window.MODE_WINDOWED if win.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 	if ev is InputEventMouseButton:
 		if ev.button_index == MOUSE_BUTTON_LEFT:
 			if ev.pressed:
-				var target := hud.hit(pointer)
-				if not target.is_empty():
-					action(target)
-				elif screen == Screen.ACTIVE:
-					_fire = true
-					_tap = true
+				_press(Joystick.MOUSE)
 			else:
+				stick.release(Joystick.MOUSE)
 				_fire = false
-		elif ev.button_index == MOUSE_BUTTON_RIGHT and ev.pressed and screen == Screen.ACTIVE:
-			_bomb = true
-			if run.bombs == 0:
-				hud.notice("核弹已用完")
-				sound.play("deny")
+		elif ev.button_index == MOUSE_BUTTON_RIGHT and ev.pressed:
+			action("nuke")
+
+
+func _press(id: int) -> void:
+	var target := hud.hit(pointer)
+	if not target.is_empty():
+		action(target)
+	elif screen == Screen.ACTIVE:
+		if portrait:
+			stick.press(id,pointer)
+		elif id == Joystick.MOUSE:
+			_fire = true
+			_tap = true
 
 func _event(id: String, pos: Vector3, value: int) -> void:
 	match id:
@@ -236,11 +357,15 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 
 func _physics_process(dt: float) -> void:
 	if screen == Screen.ACTIVE:
-		var move := Vector2(
-			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
-			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W)))
-		var aim := pointer-CENTER
-		run.step(dt, move, aim if aim.length_squared() > 9. else Vector2.ZERO, _fire or _tap, _dash, _bomb)
+		var move := Desktop.movement()
+		if portrait:
+			if not stick.value.is_zero_approx():
+				move = stick.value
+			var aim := auto_aim.update(run,dt)
+			var fire := not aim.is_zero_approx()
+			run.step(dt,move,aim if fire else move,fire,_dash,_bomb)
+		else:
+			run.step(dt,move,Desktop.aim(pointer,hud.size*.5),_fire or _tap,_dash,_bomb)
 		_dash = false
 		_bomb = false
 		_tap = false

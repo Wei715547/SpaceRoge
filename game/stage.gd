@@ -13,6 +13,8 @@ const MENU_X := 1.95
 const START_FOV := 30.0
 const PLAY_FOV := 32.7
 const FOCUS := Vector2(640, 360)
+const PORTRAIT_FOV := 36.6
+const PANEL_FOV := 35.6
 const RING := preload("res://game/shell.gdshader")
 const DECOR := [
 	["rock", Vector3(-1.78, 1.23, 1.00), .30],
@@ -50,6 +52,15 @@ var _widen := 0.0
 var _turn := Basis.IDENTITY
 var _menu_turn := Basis.IDENTITY
 var _last := Basis.IDENTITY
+var portrait := false
+var canvas := FOCUS*2.
+var focal_px := 0.
+
+func layout(bounds: Vector2, tall: bool) -> void:
+	canvas = bounds
+	portrait = tall
+	warp.size = bounds
+	sky.set_shader_parameter("screen_span",bounds/360.)
 
 func _ready() -> void:
 	cam.keep_aspect = Camera3D.KEEP_HEIGHT
@@ -79,7 +90,7 @@ func _ready() -> void:
 	barrier.visible = false
 	add_child(barrier)
 	warp.name = "DashBlur"
-	warp.size = Vector2(1280,720)
+	warp.size = canvas
 	warp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	warp.visible = false
 	var fx := ShaderMaterial.new()
@@ -173,14 +184,22 @@ func update_view(run: Sim, dt: float, menu: bool, battle: bool) -> void:
 	if warp.visible:
 		warp.material.set_shader_parameter("power",pulse)
 		warp.material.set_shader_parameter("direction",run.heading)
-	cam.position.x = MENU_X*blend
+	cam.position.x = 0. if portrait else MENU_X*blend
 	var duel := run.boss != null and not run.over
-	var zoom := 2.6 if run.rain_active else 0.
+	var zoom := (1.1 if portrait else 2.6) if run.rain_active else 0.
 	if duel:
-		# Leave room for the whole hull when it crosses the upper or lower rim.
-		zoom = 3.9 + 5.5*smoothstep(.46,.84,absf(run.frame.y.dot(run.boss.pos)))
+		var axis := run.frame.x if portrait else run.frame.y
+		zoom = (0. if portrait else 3.9) + 5.5*smoothstep(.46,.84,absf(axis.dot(run.boss.pos)))
 	_event_zoom = lerpf(_event_zoom, zoom, 1.-exp(-sim_dt*3.))
-	cam.fov = lerpf(PLAY_FOV + 2.4*_widen + _event_zoom, START_FOV, blend)
+	# Use a 720-unit short axis for both layouts. The portrait camera tilts a
+	# little to leave the bottom clear for the pilot's thumbs.
+	var play := PORTRAIT_FOV if portrait else PLAY_FOV
+	var angle := lerpf(play + 2.4*_widen + _event_zoom,PANEL_FOV if portrait else START_FOV,blend)
+	focal_px = 360. / tan(deg_to_rad(angle)*.5)
+	cam.fov = rad_to_deg(2.*atan(.5*canvas.y/focal_px))
+	cam.rotation.x = -atan(canvas.y*lerpf(.06,.015,blend)/focal_px) if portrait else 0.
+	if warp.visible:
+		warp.material.set_shader_parameter("origin",cam.unproject_position(Vector3.BACK*R)/canvas)
 	if menu:
 		_menu_turn = _menu_turn.rotated(Vector3(.13,1.,.1).normalized(), dt*.104).orthonormalized()
 		drift += Vector2(.0028, -.001)*dt
@@ -196,8 +215,9 @@ func update_view(run: Sim, dt: float, menu: bool, battle: bool) -> void:
 	shell.basis = facing
 	shell.visible = not menu
 	var center := cam.unproject_position(Vector3.ZERO)
-	var rad := 2.081 / sqrt(100.-2.081*2.081) / tan(deg_to_rad(cam.fov)*.5)
-	sky.set_shader_parameter("planet_xy", (center-FOCUS)*Vector2(1,-1)/360.*1.045)
+	var rad := 2.081 / sqrt(100.-2.081*2.081) * focal_px/360.
+	var shift := 1. if portrait else 1.045
+	sky.set_shader_parameter("planet_xy", (center-canvas*.5)*Vector2(1,-1)/360.*shift)
 	sky.set_shader_parameter("planet_r", rad)
 	sky.set_shader_parameter("drift", drift)
 	decor.visible = menu
@@ -224,6 +244,8 @@ func _showcase() -> void:
 	var roll := Basis(Vector3.BACK, -.91 + .055*cos(t*.91))
 	ship.basis = (roll * Basis(Vector3.RIGHT,.22) * Basis(Vector3.UP,bank)).scaled(Vector3.ONE*.598)
 	ship.position = Vector3(1.55+.076*sin(t*1.17), -.12+.083*cos(t*1.61), 2.63)
+	if portrait:
+		ship.position = Vector3(1.06+.076*sin(t*1.17),-.74+.083*cos(t*1.61),2.63)
 	models.animate(ship, "ship", t, 0., .38+.16*cos(t*2.8))
 	for i in craft.size():
 		var node := craft[i]
@@ -236,6 +258,8 @@ func _showcase() -> void:
 		elif kind == "gem":
 			rot = Basis(Vector3.BACK, .47*cos(spin*.7))*Basis(Vector3.UP,spin)
 		node.position = item[1]+Vector3(sin(spin),cos(spin*.81),0)*.088
+		if portrait and kind == "spike":
+			node.position = Vector3(-2.14+.07*cos(spin),-.97+.09*sin(spin),1.22)
 		node.basis = rot.scaled(Vector3.ONE*float(item[2]))
 
 func _play_view(run: Sim, facing: Basis, battle: bool, dt: float) -> void:

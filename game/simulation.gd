@@ -216,7 +216,8 @@ func step(dt: float, move: Vector2, aim: Vector2, firing: bool, dash_pressed: bo
 		return
 	# Short arcs keep the swept chord test accurate even after a slow render frame.
 	var steps := maxi(1, ceili(dt * 60.0 - .00001))
-	move = move.normalized()
+	# Diagonal keys stay at full speed. Short stick deflections permit fine steering.
+	move = move.limit_length(1.)
 	aim = aim.normalized()
 	for i in steps:
 		_tick(dt / steps, move, aim, firing, dash_pressed and i == 0, bomb_pressed and i == 0)
@@ -241,7 +242,7 @@ func _tick(dt: float, move: Vector2, aim: Vector2, firing: bool, dash: bool, bom
 			charge = 0.0
 			dash_left = DASH_TIME
 			if not move.is_zero_approx():
-				heading = move
+				heading = move.normalized()
 			event.emit("dash", frame.z, 0)
 
 	var previous := frame.z
@@ -253,7 +254,7 @@ func _tick(dt: float, move: Vector2, aim: Vector2, firing: bool, dash: bool, bom
 			dash_left = 0.0
 		_move(heading, dash_arc(DASH_TIME - dash_left) - before)
 	elif not move.is_zero_approx():
-		_move(move, MOVE_SPEED * dt)
+		_move(move.normalized(), MOVE_SPEED * dt * move.length())
 
 	if bomb and bombs > 0:
 		bombs -= 1

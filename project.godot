@@ -25,6 +25,12 @@ window/size/viewport_height=720
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
+window/handheld/orientation.mobile=1
+window/size/viewport_width.portrait=720
+window/size/viewport_height.portrait=1280
+window/size/window_width_override.portrait=405
+window/size/window_height_override.portrait=720
+window/handheld/orientation.portrait=1
 
 [physics]
 
