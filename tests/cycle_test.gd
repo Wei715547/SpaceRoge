@@ -13,6 +13,7 @@ func _init() -> void:
 	_check(Sim.CYCLE_TIME == 360. and Sim.RAIN_START == 180. and Sim.RAIN_TIME == 15., "Six-minute schedule")
 	_speed_curve()
 	_rain()
+	_rain_evasion()
 	_arrival_and_rings()
 	_combat_and_repeat()
 	print("Cycle: %d checks, %d failed" % [_checked, _failed])
@@ -90,23 +91,71 @@ func _rain() -> void:
 	run.invulnerable = 25.
 	_step(run)
 	_check(not run.rain_active, "No premature rain")
-	var seen := {}
+	# Move across the sphere while tracking every announced landing point.
+	var targets: Dictionary[int, Vector3] = {}
+	var landed := {}
 	var valid := true
-	var landed := false
+	var nearby := true
+	var locked := true
+	var continuous := true
+	var last_spawn := -1
+	var last_impact := -1
+	var close_count := 0
+	var drift := Vector3.ZERO
 	for i in 15 * 60:
-		_step(run)
+		run.step(DT, Vector2.RIGHT, Vector2.UP, false, false, false)
 		valid = valid and run.rain_active and run.boss == null
 		for b in run.bodies:
-			if not seen.has(b.uid):
-				seen[b.uid] = true
-				valid = valid and b.kind == "shard" and b.rain and b.warning > 0.
-			landed = landed or b.warning <= 0.
-	_check(valid and landed and seen.size() > 8, "Only telegraphed small meteors arrive from 3:00 to 3:15")
+			if not targets.has(b.uid):
+				targets[b.uid] = b.pos
+				valid = valid and b.kind == "shard" and b.rain and b.warning > .6 and b.warning < 1.05
+				var distance := b.pos.angle_to(run.frame.z)
+				nearby = nearby and distance >= .119 and distance <= .621
+				close_count += int(distance < .35)
+				continuous = continuous and i > last_spawn and i - last_spawn <= 15
+				last_spawn = i
+			if b.warning > 0.:
+				locked = locked and b.pos.distance_to(targets[b.uid]) < .0001
+			elif not landed.has(b.uid):
+				landed[b.uid] = true
+				last_impact = i
+				locked = locked and b.previous.distance_to(targets[b.uid]) < .0001
+				drift += run.frame.transposed() * b.dir
+	_check(valid and not landed.is_empty(), "Only warned small meteors arrive from 3:00 to 3:15")
+	_check(targets.size() >= 100 and continuous and last_impact >= 14 * 60,
+			"A dense stream of individual meteors keeps landing through the final second")
+	_check(nearby and close_count >= 25, "New warnings follow the moving pilot at close range")
+	_check(locked, "Once shown, each landing point stays fixed on the rotating sphere until impact")
+	_check(drift.length() < .7 * landed.size(), "Landed shards scatter instead of travelling in parallel")
 	_step(run)
 	_check(not run.rain_active and _events.count("rain_start") == 1 and _events.count("rain_end") == 1,
 			"Single rain start and end at the scheduled times")
 	_step(run, 4.)
 	_check(_normal_count(run) > 0, "Regular spawns resume after the shower")
+
+
+func _rain_evasion() -> void:
+	# Same full-strength gun, same sweep, only movement changes.
+	var hit_while_still := 0
+	var hit_while_moving := 0
+	for sample in 6:
+		for moving in [false, true]:
+			var run := Sim.new()
+			run.reset(sample, 0)
+			run.elapsed = Sim.RAIN_START - DT
+			run.level = Sim.MAX_LEVEL
+			var move := Vector2.RIGHT if moving else Vector2.ZERO
+			for i in 15 * 60:
+				var aim := Vector2.LEFT.rotated(i * DT * 2.2)
+				run.step(DT, move, aim, true, false, false)
+				if run.lives < 3:
+					if moving:
+						hit_while_moving += 1
+					else:
+						hit_while_still += 1
+					break
+	_check(hit_while_still >= 5, "Stationary sweeping fire cannot reliably clear the shower")
+	_check(hit_while_moving < hit_while_still, "Flying away from marked impacts rewards movement")
 
 
 func _arrival_and_rings() -> void:

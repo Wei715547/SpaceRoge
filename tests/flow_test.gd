@@ -160,9 +160,13 @@ func _encounter_flow(run: Sim) -> void:
 	run.elapsed = Sim.RAIN_START - DT
 	game._physics_process(DT)
 	game._process(DT)
-	_check(run.rain_active and _count("shard") == 6, "First shower group on screen")
+	_check(run.rain_active and _count("shard") == 1 and _first("shard").warning > 0.,
+			"Rain starts with a single visible warning")
 	await _display_frame()
-	game._physics_process(.94)
+	game._physics_process(.55)
+	_check(_count("shard") >= 4, "Warnings accumulate continuously before the first impact")
+	await _display_frame()
+	game._physics_process(.39)
 	await _display_frame()
 	run.elapsed = Sim.CYCLE_TIME - DT
 	game._physics_process(1.4)

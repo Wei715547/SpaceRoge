@@ -6,6 +6,8 @@ const Batches := preload("res://game/batches.gd")
 const Models := preload("res://art/models.gd")
 const Sim := preload("res://game/simulation.gd")
 const R := 2.96
+const RAIN_FALL := .46
+const RAIN_HEIGHT := 2.45
 const HERO_SIZE := .064 * R
 const MENU_X := 1.95
 const START_FOV := 30.0
@@ -261,7 +263,7 @@ func _play_view(run: Sim, facing: Basis, battle: bool, dt: float) -> void:
 	for b in run.bodies:
 		if b.kind == "bullet" or b.kind == "enemy_bullet":
 			batches.put_round(b,facing,R,cam.position)
-		elif b != run.boss and b.warning <= .64:
+		elif b != run.boss and b.warning <= (RAIN_FALL if b.rain else .64):
 			_pose(b, facing)
 	batches.finish()
 
@@ -291,16 +293,19 @@ func _pose_boss(b: Sim.Body, facing: Basis) -> void:
 	tyrant.basis = turn.scaled(Vector3.ONE*radius*size)
 	models.animate(tyrant,"boss",b.age,b.flash*.32,charge)
 
+static func rain_fall(left: float) -> float:
+	# The 3D rock and the tip of its streak must coincide while the planet turns.
+	var t := 1. - left/RAIN_FALL
+	return 1. - t*t
+
 func _pose(b: Sim.Body, facing: Basis) -> void:
 	var n := facing*b.pos
 	if n.z < -.68 and b.warning <= 0.:
 		return
 	var dir := facing*b.dir
 	var radius := b.radius*R
-	var fall := pow(b.warning/.64, 2.)
-	var pos := n*(R + (2.45 if b.rain else 4.6)*fall)
-	if b.rain:
-		radius *= maxf(.005,1.-smoothstep(Sim.RAIN_LIFETIME-.32,Sim.RAIN_LIFETIME,b.age))
+	var fall := rain_fall(b.warning) if b.rain else pow(b.warning/.64, 2.)
+	var pos := n*(R + (RAIN_HEIGHT if b.rain else 4.6)*fall)
 	var turn := Basis(dir.cross(n), dir, n)
 	var charge := 0.
 	match b.kind:

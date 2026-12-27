@@ -30,9 +30,12 @@ const ENEMY_BULLET_SPEED := .85
 const CYCLE_TIME := 360.0
 const RAIN_START := 180.0
 const RAIN_TIME := 15.0
-const RAIN_WARNING := 1.12
-const RAIN_LIFETIME := 6.4
-const RAIN_INTERVAL := 1.6
+const RAIN_WARNING := .83
+const RAIN_LIFETIME := 4.0
+const RAIN_INTERVAL := .116
+const RAIN_NEAR := .15
+const RAIN_FAR := .60
+const RAIN_RADIUS := .044
 const BOSS_INTRO := 3.0
 const BOSS_COUNT := 16
 const BOSS_WINDUP := .68
@@ -104,8 +107,7 @@ var boss_max_hp := 0
 var rain_active := false
 var bodies: Array[Body] = []
 
-var _rain_wave := 0
-var _rain_angle := 0.
+var _next_rain := 0.
 var _rain_cycle := -1
 var _boss_cycle := 0
 var _boss_volley := 0
@@ -146,8 +148,7 @@ func reset(seed_value: int, gems_at_start: int) -> void:
 	boss = null
 	boss_max_hp = 0
 	rain_active = false
-	_rain_wave = 0
-	_rain_angle = 0.
+	_next_rain = 0.
 	_rain_cycle = -1
 	_boss_cycle = 0
 	_boss_volley = 0
@@ -263,7 +264,7 @@ func _tick(dt: float, move: Vector2, aim: Vector2, firing: bool, dash: bool, bom
 	else:
 		_fire_left = maxf(0.0, _fire_left)
 
-	_schedule(dt)
+	_schedule(dt, heading if dashing else move)
 	_advance(dt)
 	_resolve_hits(previous, dashing)
 
@@ -346,7 +347,7 @@ func _speed_progress() -> float:
 	return clampf((cycle_time() - start) / (CYCLE_TIME - start), 0., 1.)
 
 
-func _schedule(dt: float) -> void:
+func _schedule(dt: float, move := Vector2.ZERO) -> void:
 	var t := cycle_time()
 	var cycle := floori((elapsed + .000001) / CYCLE_TIME)
 	if cycle > _boss_cycle and t <= dt + .000002:
@@ -363,13 +364,14 @@ func _schedule(dt: float) -> void:
 			_rain_cycle = cycle
 			_clear_field(false)
 			rain_active = true
-			_rain_angle = _rng.randf_range(-PI, PI)
-			_rain_wave = 0
+			_next_rain = t
 			event.emit("rain_start", frame.z, cycle+1)
 		if rain_active:
-			var offset := t - RAIN_START
-			if offset < RAIN_TIME - 3. and offset >= _rain_wave * RAIN_INTERVAL:
-				_rain_burst()
+			# Keep the last landing inside the shower. Never backfill missed
+			# markers at the same spot or cancel an announced landing on a turn.
+			if t >= _next_rain and t + RAIN_WARNING < RAIN_START + RAIN_TIME:
+				_rain_meteor(move)
+				_next_rain += RAIN_INTERVAL + _rng.randf_range(-.022,.022)
 			return
 	if rain_active:
 		rain_active = false
@@ -379,25 +381,33 @@ func _schedule(dt: float) -> void:
 	_normal_wave(dt, t)
 
 
-func _rain_burst() -> void:
-	# A fan of parallel paths on one side of the globe. Leave one broad
-	# escape lane, changing its position between groups.
-	var bearing := _rain_angle + .56*sin(_rain_wave*1.24)
-	var toward := frame.x*cos(bearing) + frame.y*sin(bearing)
-	var side := frame.z.cross(toward)
-	var gap := _rng.randi_range(1, 5)
-	for i in 7:
-		if i == gap:
-			continue
-		var arc := _rng.randf_range(.76, 1.06)
-		var offset := (i - 3)*.179 + _rng.randf_range(-.029, .029)
-		var dir := frame.z*sin(arc) - toward*cos(arc)
-		var pos := (frame.z*cos(arc) + toward*sin(arc))*cos(offset) + side*sin(offset)
-		var b := _add("shard",pos.normalized(),dir.normalized(),_rng.randf_range(.24,.33))
-		b.rain = true
-		b.warning = RAIN_WARNING + .058*absf(i-3)
-		b.radius = .044
-	_rain_wave += 1
+func _rain_meteor(move: Vector2) -> void:
+	# Lock each marker to the sphere at the moment it appears. Some land
+	# ahead of moving ships, close enough to pass just behind a full-speed dodge.
+	var ahead := not move.is_zero_approx() and _rng.randf() < .30
+	var pos := frame.z
+	for attempt in 6:
+		var bearing := _rng.randf_range(-PI, PI)
+		var arc := lerpf(RAIN_NEAR, RAIN_FAR, pow(_rng.randf(), 1.5))
+		if ahead and attempt < 3:
+			bearing = move.angle() + _rng.randf_range(-.94,.94)
+			arc = _rng.randf_range(.36, RAIN_FAR)
+		var toward := frame.x*cos(bearing) - frame.y*sin(bearing)
+		pos = (frame.z*cos(arc) + toward*sin(arc)).normalized()
+		# Keep adjacent warning outlines readable even when hovering.
+		var clear := true
+		for other in bodies:
+			if other.rain and other.warning > 0. and other.pos.dot(pos) > cos(.125):
+				clear = false
+				break
+		if clear:
+			break
+	# The landing point follows the pilot's recent path, the rock does not.
+	var tangent := frame.z.slide(pos).normalized().rotated(pos,_rng.randf_range(-PI,PI))
+	var b := _add("shard",pos,tangent,_rng.randf_range(.24,.33))
+	b.rain = true
+	b.warning = RAIN_WARNING
+	b.radius = RAIN_RADIUS
 
 
 func _normal_wave(dt: float, t: float) -> void:
@@ -502,9 +512,12 @@ func _advance(dt: float) -> void:
 				if b.kind == "spike":
 					if absf(frame.z.dot(b.pos)) < .999999:
 						b.dir = frame.z.slide(b.pos).normalized()
-				elif b.rain and b.age >= RAIN_LIFETIME:
-					_retire(b)
-					continue
+				elif b.rain:
+					# Shrink the collider with the visible rock at the end of its path.
+					b.radius = RAIN_RADIUS * (1. - smoothstep(RAIN_LIFETIME-.24,RAIN_LIFETIME,b.age))
+					if b.radius < .004:
+						_retire(b)
+						continue
 				elif b.age > 24 and b.pos.dot(frame.z) < 0:
 					# Retire old drifting debris only on the far side.
 					_retire(b)

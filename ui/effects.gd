@@ -159,25 +159,30 @@ func _rain_warning(b: Sim.Body, n: Vector3, radius: float) -> void:
 	var p := _project(n)
 	var left := b.warning
 	var out := _center.direction_to(p)
-	var r := (radius + 5.)*(1.+.08*cos(left*19.))
+	var distance := _center.distance_to(p)
+	var tilt := .33*smoothstep(76.,350.,distance)
+	var alpha := .38+.62*smoothstep(27.,65.,distance)
+	var closing := 1.-left/Sim.RAIN_WARNING
+	var r := radius*(1.08-.21*closing)
 	var path := PackedVector2Array()
 	for i in 7:
 		var d := Vector2.UP.rotated(i*TAU/6.)*r
-		path.append(p + d - out*d.dot(out)*.31)
-	draw_colored_polygon(path.slice(0,6),Color("8e411996"))
-	draw_polyline(path,Color(ORANGE,.45),10.,true)
-	draw_polyline(path,INK,6.,true)
-	draw_polyline(path,SUN,3.,true)
-	if left > .22:
-		disc(p,3.5,MILK,SUN,2.)
-	if left < .64 and n.z > 0.:
-		var fall := pow(left/.64,2.)
-		var head := stage.cam.unproject_position(n*(Stage.R+2.45*fall))
-		var tail := head + out*(28.+110.*left)
-		var streak := PackedVector2Array([head+out*radius*.42,tail])
-		var alpha := smoothstep(.02,.21,left)
-		draw_polyline_colors(streak,PackedColorArray([Color(ORANGE,.92*alpha),Color(ORANGE,0.)]),12.,true)
-		draw_polyline_colors(streak,PackedColorArray([Color(MILK,alpha),Color(SUN,0.)]),4.,true)
+		path.append(p + d - out*d.dot(out)*tilt)
+	var gold := Color("ffe448").lerp(MILK, smoothstep(.65,1.,closing))
+	draw_colored_polygon(path.slice(0,6),Color(.35,.12,.05,.44*alpha))
+	draw_polyline(path,Color(ORANGE,.47*alpha),10.,true)
+	draw_polyline(path,Color(INK,.9*alpha),5.5,true)
+	draw_polyline(path,Color(gold,alpha),3.,true)
+	if left > .10:
+		disc(p,2.6+1.7*closing,Color(MILK,alpha),Color(SUN,alpha),1.5)
+	if left < Stage.RAIN_FALL and n.z > 0.:
+		var fall := Stage.rain_fall(left)
+		var head := stage.cam.unproject_position(n*(Stage.R+Stage.RAIN_HEIGHT*fall))
+		var tail := head + out*(40.+68.*fall)
+		var streak := PackedVector2Array([head+out*radius*.45,tail])
+		var fade := alpha*smoothstep(.0,.08,left)*smoothstep(0.,.1,Stage.RAIN_FALL-left)
+		draw_polyline_colors(streak,PackedColorArray([Color(ORANGE,.92*fade),Color(ORANGE,0.)]),11.,true)
+		draw_polyline_colors(streak,PackedColorArray([Color(MILK,fade),Color(SUN,0.)]),3.,true)
 
 func _windup(b: Sim.Body, n: Vector3, scale_px: float) -> void:
 	var center := _project(n)

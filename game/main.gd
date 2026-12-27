@@ -207,7 +207,7 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 		"boss_in": sound.play("charge",.54)
 		"boss_ready": sound.play("impact",.63)
 		"boss_defeated": sound.play("bomb",.74)
-		"impact": sound.play(id,1.14 if value else 1.,-6. if value else 0.)
+		"impact": sound.play(id,1.14 if value else 1.,-10. if value else 0.)
 		"barrage": sound.play(id,.82 if value == Sim.BOSS_COUNT else 1.)
 		_: sound.play(id)
 	fx.on_event(id, pos, value)
