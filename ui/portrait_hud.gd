@@ -1,6 +1,15 @@
 extends "res://ui/portrait_menus.gd"
 ## Touch controls and HUD use local points in a centered 720-unit column.
 
+func hit(p: Vector2) -> String:
+	var id := super.hit(p)
+	if id == "dash" or id == "nuke":
+		var rect: Rect2 = _buttons[id]
+		if p.distance_to(rect.get_center()) > rect.size.x*.5:
+			return ""
+	return id
+
+
 func _home() -> void:
 	super._home()
 	if game._can_resize():
@@ -15,7 +24,9 @@ func _notice() -> void:
 
 
 func _cockpit(run: Sim) -> void:
-	var y := 87.+clampf((size.y-1280.)*.31,0.,88.)
+	var extra := clampf(size.y-1280.,0.,320.)
+	var y := 71.+extra*.33
+	var info_y := y+minf(80.,62.+extra*.08)
 	box(Rect2(32,y-28,115,56),Color("101740dc"),28,BORD,2)
 	heart(Vector2(64,y),19.)
 	txt(Vector2(111,y-2),str(run.lives),32,MILK,.5,0,counter)
@@ -29,22 +40,21 @@ func _cockpit(run: Sim) -> void:
 		txt(Vector2(222.+width,y-1),str(run.shields),27,SKY,0.,4,counter)
 	_round_button(Vector2(554,y),"shop","shop",38.)
 	_round_button(Vector2(650,y),"pause","pause",38.)
-	volley(Vector2(60,y+80),22.)
-	txt(Vector2(95,y+80),"散弹 Lv.%d"%run.level,27,MILK,0.,4)
-	txt(Vector2(360,y+78),_clock(run.elapsed),30,SKY,.5,5,counter)
-	txt(Vector2(683,y+76),str(run.score),41,MILK,1.,5,counter)
+	volley(Vector2(60,info_y),22.)
+	txt(Vector2(95,info_y),"散弹 Lv.%d"%run.level,27,MILK,0.,4)
+	txt(Vector2(360,info_y-2),_clock(run.elapsed),30,SKY,.5,5,counter)
+	txt(Vector2(683,info_y-4),str(run.score),41,MILK,1.,5,counter)
 	if run.over:
 		return
 	_lock(run)
-	_status(run)
+	_status(run,info_y+minf(76.,61.+extra*.05))
 	_pad()
 	_skills(run)
 
 
-func _status(run: Sim) -> void:
-	var y := size.y-340.
+func _status(run: Sim, y: float) -> void:
 	if run.boss:
-		draw_set_transform(Vector2(360.-640.*1.14,y-667.*1.14),0.,Vector2.ONE*1.14)
+		draw_set_transform(Vector2(360.-640.,y-667.))
 		_draw_boss_meter(run)
 		draw_set_transform(Vector2.ZERO)
 		return
@@ -90,7 +100,7 @@ func _pad() -> void:
 	var p: Vector2 = pad.base
 	var v: Vector2 = pad.value
 	var pressed: bool = pad.owner != pad.NONE
-	disc(p,107.,Color("101c4d99"),Color("759af18c"),3.)
+	disc(p,pad.RADIUS,Color("101c4d99"),Color("759af18c"),3.)
 	arc(p,81.,1.,Color("79adff36"),2.)
 	for i in 4:
 		var d := Vector2.UP.rotated(i*PI*.5)
@@ -99,7 +109,7 @@ func _pad() -> void:
 		draw_polyline(PackedVector2Array([c-d.orthogonal()*9.-d*6.,c,c+d.orthogonal()*9.-d*6.]),color,4.,true)
 	if v.length_squared() > .04:
 		var a := v.angle()
-		draw_arc(p,106.,a-.58,a+.58,30,MINT,6.,true)
+		draw_arc(p,pad.RADIUS-1.,a-.58,a+.58,30,MINT,6.,true)
 	var knob: Vector2 = p+v*pad.REACH
 	disc(knob+Vector2(0,5),45.,Color("0b143bcf"))
 	disc(knob,44.,Color("276ba4") if pressed else Color("37508e"),MINT if pressed else Color("99c6ff"),3.)
@@ -108,22 +118,25 @@ func _pad() -> void:
 
 
 func _skills(run: Sim) -> void:
-	var dash := Vector2(573,size.y-215.)
-	var nuke := Vector2(402,size.y-139.)
-	_buttons["dash"] = Rect2(dash-Vector2(89,89),Vector2(178,178))
-	_buttons["nuke"] = Rect2(nuke-Vector2(72,72),Vector2(144,144))
-	disc(dash+Vector2(0,5),83.,INK)
-	disc(dash,82.,Color("102458eb"),INK,4.)
-	arc(dash,78.,1.,Color("34497a"),7.)
-	arc(dash,78.,run.charge,SKY,7.)
-	if run.charge >= 1.:
-		draw_arc(dash,73.,PI*1.1,PI*1.65,18,Color("c9fcffbf"),3.,true)
-	bolt(dash+Vector2(0,-15),33.)
-	var caption := "冲刺" if run.charge >= 1. else "%d%%"%floori(100.*run.charge)
-	txt(dash+Vector2(0,36),caption,26,MILK,.5,3)
+	var row := Vector2(360.,size.y-106.)
+	var nuke := row+Vector2.LEFT*140.
+	var dash := row+Vector2.RIGHT*140.
+	_buttons["nuke"] = Rect2(nuke-Vector2(80,80),Vector2(160,160))
+	_buttons["dash"] = Rect2(dash-Vector2(80,80),Vector2(160,160))
 	var ready := run.bombs > 0
-	disc(nuke+Vector2(0,5),65.,INK)
-	disc(nuke,64.,Color("261e4bef"),INK,4.)
-	arc(nuke,60.,1.,SUN if ready else BORD,5.)
-	bomb(nuke+Vector2(0,-15),23.)
-	txt(nuke+Vector2(0,25),"核弹×%d"%run.bombs,21,MILK if ready else SOFT,.5,3)
+	_skill_ring(nuke,Color("261e4bef"),SUN if ready else BORD,1.)
+	bomb(nuke+Vector2(0,-16),26.)
+	txt(nuke+Vector2(0,28),"核弹×%d"%run.bombs,22,MILK if ready else SOFT,.5,3)
+	_skill_ring(dash,Color("102458eb"),SKY,run.charge)
+	bolt(dash+Vector2(0,-16),27.)
+	var caption := "冲刺" if run.charge >= 1. else "%d%%"%floori(100.*run.charge)
+	txt(dash+Vector2(0,28),caption,24,MILK,.5,3)
+
+
+func _skill_ring(p: Vector2, fill: Color, tint: Color, charge: float) -> void:
+	disc(p+Vector2(0,5),71.,INK)
+	disc(p,70.,fill,INK,4.)
+	arc(p,66.,1.,Color("34497a"),6.)
+	arc(p,66.,charge,tint,6.)
+	if charge >= 1.:
+		draw_arc(p,61.,PI*1.1,PI*1.65,18,Color("ffffff85"),2.5,true)

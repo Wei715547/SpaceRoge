@@ -4,30 +4,29 @@ const NONE := -2
 const MOUSE := -1
 const REACH := 74.
 const DEAD_ZONE := 12.
+const RADIUS := 107.
 var owner := NONE
 var base := Vector2.ZERO
 var value := Vector2.ZERO
-var rest := Vector2.ZERO
 
 
 func layout(height: float) -> void:
-	rest = Vector2(157.,height-180.)
+	# Keep the pad between the orbit and the bottom row, within thumb reach on long phones.
+	var bottom := clampf(height*.5-360.,280.,436.)
+	base = Vector2(360.,height-bottom)
 	reset()
 
 
 func reset() -> void:
 	owner = NONE
-	base = rest
 	value = Vector2.ZERO
 
 
 func press(id: int, p: Vector2) -> void:
-	if owner != NONE or p.x > 350. or p.y < rest.y-155.:
+	# Allow a little slack on either side of the ring. Once captured, dragging is unrestricted.
+	if owner != NONE or p.distance_to(base) > RADIUS+16.:
 		return
 	owner = id
-	# Let a thumb start a little outside the pad on taller phones.
-	if p.distance_to(rest) > 120.:
-		base = p.clamp(Vector2(106.,rest.y-43.),Vector2(230.,rest.y+42.))
 	drag(id,p)
 
 

@@ -175,6 +175,9 @@ func _overlay(r: Rect2, title: String, close := true) -> void:
 	if close:
 		_round_button(r.position+Vector2(r.size.x-42,42),"back","close",18.)
 
+func _cycle_hint() -> String:
+	return "每轮 %s 下陨石雨，%s 首领登场" % [_clock(Sim.RAIN_START), _clock(Sim.CYCLE_TIME)]
+
 func _manual() -> void:
 	_overlay(Rect2(274,32,732,646),"操作说明")
 	var table := [
@@ -188,7 +191,7 @@ func _manual() -> void:
 		txt(p+Vector2(70,0),table[i][1],21,MILK,0.)
 	ln(Vector2(330,364),Vector2(950,364),Color("415580"))
 	txt(Vector2(640,383),"击碎小陨石后靠近晶石即可收集。冲刺能撞碎小怪、抵消弹幕。",18,ICE)
-	txt(Vector2(640,410),"每轮第 3 分钟下陨石雨，第 6 分钟首领出现。冲刺可穿过首领。",18,SUN)
+	txt(Vector2(640,410),_cycle_hint()+"。冲刺可穿过首领。",18,SUN)
 	box(Rect2(310,426,660,148),Color("101b40"),21)
 	txt(Vector2(640,453),"击碎紫光陨石必掉一枚徽章，本局内一直保留到拾取。",20,Color("efcbff"))
 	for i in 4:
@@ -198,6 +201,21 @@ func _manual() -> void:
 		reward_icon(p+Vector2(-33,0),kind,14.)
 		txt(p,caption,19,REWARD_COLORS[kind],0.)
 	_button(Rect2(523,598,234,49),"home","知道了","",true,24)
+
+func _gun_tip(run: Sim, preview: bool) -> String:
+	var full := run.level >= Sim.MAX_LEVEL
+	var target := run.level + int(preview and not full)
+	var steps := run.speed_steps(target)
+	if run.pellets(target) > run.pellets():
+		var tip := "下一级齐射 %d 发" % run.pellets(target)
+		if steps > 0 and steps == run.speed_steps():
+			tip += "，射速和弹速不变"
+		return tip
+	var label := "已满级" if full else ("下一级" if preview else "当前散弹")
+	return "%s  %d 发  伤害 %d  射速 +%d%%  弹速 +%d%%" % [
+		label, run.pellets(target), run.damage(target),
+		roundi(steps*Sim.FIRE_RATE_STEP*100.), roundi(steps*Sim.BULLET_SPEED_STEP*100.)]
+
 
 func _shop(run: Sim) -> void:
 	var prep: bool = game.screen == game.Screen.EQUIP
@@ -251,16 +269,8 @@ func _shop(run: Sim) -> void:
 			gem(mid+Vector2(7,0),11.)
 			txt(mid+Vector2(46,0),str(cost),21,fg,.5,0,counter)
 	var tip := "装备本局有效，剩余晶石会保留到下一局"
-	if _hover == "gun" and run.level < Sim.FULL_SPREAD_LEVEL:
-		tip = "下一级齐射 %d 发，%d 级起提升伤害、射速和弹速" % [run.pellets()+1, Sim.FULL_SPREAD_LEVEL+1]
-	elif _hover == "gun" or run.bonus_levels() > 0:
-		var preview := _hover == "gun" and run.level < Sim.MAX_LEVEL
-		var ranks := run.bonus_levels() + int(preview)
-		var label := "升至 Lv.%d 后" % (run.level+1) if preview else "当前散弹"
-		if run.level == Sim.MAX_LEVEL:
-			label = "散弹已满级"
-		tip = "%s    单发伤害 %d   ·   射速 +%d%%   ·   弹速 +%d%%" % [
-			label, run.damage()+int(preview), roundi(ranks*Sim.FIRE_RATE_STEP*100.), roundi(ranks*Sim.BULLET_SPEED_STEP*100.)]
+	if _hover == "gun" or run.speed_steps() > 0:
+		tip = _gun_tip(run, _hover == "gun")
 	txt(Vector2(640,489),tip,18,ICE)
 	_button(Rect2(502,522,276,54),"launch" if prep else "resume","出发" if prep else "继续战斗","play",true,28)
 

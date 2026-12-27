@@ -65,6 +65,45 @@ func _tap(id: String) -> void:
 	_touch(ACTION, p, false)
 
 
+func _check_clear_space(p: Vector2, label: String) -> void:
+	_touch(PILOT, p, true)
+	_check(game.hud.hit(p).is_empty() and game.stick.owner == game.stick.NONE
+			and not game._bomb and not game._dash, label)
+	_touch(PILOT, p, false)
+
+
+func _check_thumb_controls() -> void:
+	var size: Vector2 = game.hud.size
+	var origin: Vector2 = game.stick.base
+	_check(absf(origin.x-size.x*.5) < 2. and origin.y > size.y*.65 and origin.y < size.y*.82,
+			"Stick is centered below the planet at " + str(size))
+	var right: Vector2 = origin + Vector2.RIGHT * game.stick.REACH
+	_touch(PILOT, right, true)
+	_check(game.stick.owner == PILOT and game.stick.value.x > .9,
+			"Steering can begin on the right half of the stick")
+	_touch(PILOT, right, false)
+	_check(game.stick.owner == game.stick.NONE and game.stick.value.is_zero_approx()
+			and game.stick.base.is_equal_approx(origin), "Right-hand release returns to center")
+	_check_clear_space(Vector2(157.,size.y-180.), "The former stick center cannot trigger a nuke or steer")
+	if DisplayServer.get_name() == "headless":
+		return
+	var buttons: Dictionary = game.hud._buttons
+	var has_skills := buttons.has("nuke") and buttons.has("dash")
+	_check(has_skills, "Both skills are visible at " + str(size))
+	if not has_skills:
+		return
+	var nuke: Rect2 = buttons["nuke"]
+	var dash: Rect2 = buttons["dash"]
+	var row := nuke.get_center().lerp(dash.get_center(),.5)
+	var bounds := Rect2(Vector2.ZERO,size)
+	_check(nuke.end.x < origin.x and dash.position.x > origin.x and absf(row.x-origin.x) < 2.
+			and absf(nuke.get_center().y-dash.get_center().y) < 2.,
+			"Nuke and dash form a centered row from left to right")
+	_check(row.y > origin.y + game.stick.RADIUS and row.y > size.y*.85
+			and bounds.encloses(nuke) and bounds.encloses(dash), "Both skills fit below the stick")
+	_check_clear_space(row, "The gap between bottom skills does not capture touches")
+
+
 func _aim_and_move(run: Sim) -> void:
 	run._next_drop = INF
 	_tick(5)
@@ -180,7 +219,7 @@ func _orientation(run: Sim) -> void:
 			and game.stick.value.is_zero_approx(), "Switching to landscape releases a held gesture")
 	_check(not game.hud._buttons.has("dash") and game.hud._buttons.has("pause"),
 			"The landscape HUD replaces the phone controls")
-	for dimensions in [Vector2i(360,800), Vector2i(540,720)]:
+	for dimensions in [Vector2i(360,800), Vector2i(422,907), Vector2i(540,720)]:
 		await _resize(dimensions)
 		var screen: Vector2 = root.get_visible_rect().size
 		var height := maxf(1280.,720.*dimensions.y/dimensions.x)
@@ -190,9 +229,7 @@ func _orientation(run: Sim) -> void:
 				and absf(game.hud.position.x+360.-screen.x*.5) < 2.,
 				"Centered portrait HUD at " + str(dimensions))
 		_check(center.distance_to(anchor) < 4., "Ship and portrait projection agree at " + str(dimensions))
-		_check(absf(game.stick.base.y-(height-180.)) < 2.
-				and game.hud._buttons.has("dash") and game.hud._buttons.has("nuke"),
-				"Thumb controls follow the bottom edge at " + str(dimensions))
+		_check_thumb_controls()
 		await _tap("pause")
 		_check(game.screen == game.Screen.PAUSE, "Touch coordinates follow the new layout")
 		await _tap("resume")
@@ -222,6 +259,9 @@ func _flow() -> void:
 	_check(run.level == 2 and run.gems == game.bank - Sim.GUN_COST, "One tap upgrades exactly once")
 	await _tap("launch")
 	_check(game.screen == game.Screen.ACTIVE and game.bank == run.gems, "Launch commits equipment")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	_check_thumb_controls()
 	await _aim_and_move(run)
 	await _pause_and_trade(run)
 	_desktop_preview(run)

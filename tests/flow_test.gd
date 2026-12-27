@@ -157,6 +157,8 @@ func _loot_flow(run: Sim) -> void:
 	await _display_frame()
 
 func _encounter_flow(run: Sim) -> void:
+	# Stay alive while skipping from the first landings straight to the boss.
+	run.invulnerable = 10.
 	run.elapsed = Sim.RAIN_START - DT
 	game._physics_process(DT)
 	game._process(DT)
@@ -168,11 +170,13 @@ func _encounter_flow(run: Sim) -> void:
 	await _display_frame()
 	game._physics_process(.39)
 	await _display_frame()
+	var survivors := _count("shard")
 	run.elapsed = Sim.CYCLE_TIME - DT
 	game._physics_process(1.4)
 	game._process(DT)
 	var stage = game.stage
 	_check(stage.portal.visible and not stage.tyrant.visible, "Vortex opens before the ship appears")
+	_check(_count("shard") == survivors, "The portal opens without removing earlier meteors")
 	await _display_frame()
 	_key(KEY_B)
 	var frozen := run.elapsed
@@ -195,8 +199,9 @@ func _encounter_flow(run: Sim) -> void:
 	_mouse(Vector2(570,310), MOUSE_BUTTON_RIGHT)
 	game._physics_process(DT)
 	game._process(DT)
+	# Nearby rocks can drop extra gems when caught in the same blast as the boss.
 	_check(not stage.tyrant.visible and not stage.portal.visible and run.boss == null
-			and _count("enemy_bullet") == 0 and _count("gem") == 24, "Boss defeated by nuke, gems left behind")
+			and _count("enemy_bullet") == 0 and _count("gem") >= 24, "Boss defeated by nuke, gems left behind")
 	await _display_frame()
 
 func _flow() -> void:

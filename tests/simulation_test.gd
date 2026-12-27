@@ -14,6 +14,7 @@ func _init() -> void:
 	_shots()
 	_weapon_scaling()
 	_dash()
+	_dash_through_mixed_enemies()
 	_impact_and_fragments()
 	_bombs_and_lives()
 	_enemy_shots()
@@ -59,8 +60,7 @@ func _shop() -> void:
 	run.reset(0, 1120)
 	_check(not run.buy("unknown") and run.gems == 1120, "Unknown purchase")
 	for i in range(2, 11):
-		_check(run.buy("gun") and run.level == i and run.pellets() == mini(i + 1, 6)
-				and run.damage() == maxi(1, i - 4), "Shotgun upgrade %d" % i)
+		_check(run.buy("gun") and run.level == i, "Shotgun purchase reaches level %d" % i)
 	_check(not run.buy("gun") and run.gems == 400, "No spending past level 10")
 	_check(run.buy("bomb") and run.bombs == 4 and run.gems == 300, "Buy bomb")
 	_check(run.buy("life") and run.lives == 4 and run.gems == 0, "Buy extra life")
@@ -93,7 +93,7 @@ func _shots() -> void:
 			and is_equal_approx(first.distance, Sim.SHOT_RANGE), "Expire exactly 100 degrees away")
 	run.level = 10
 	run.step(DT, Vector2.ZERO, Vector2.UP, true, false, false)
-	_check(run.bodies.size() == 6 and run.bodies[0].hp == 6, "Full-level volley damage")
+	_check(run.bodies.size() == 7 and run.bodies[0].hp == 3, "Full-level volley damage")
 	# A grazing contact occurs between frames with neither endpoint overlapping.
 	var shard := run._add("shard", Vector3.BACK, Vector3.RIGHT, 0.0)
 	var a := Vector3(-.032, .061, 1).normalized()
@@ -102,18 +102,28 @@ func _shots() -> void:
 
 
 func _weapon_scaling() -> void:
+	# Expected cumulative bonuses in percent, including the speed plateau at level 7.
+	const RATE_PCT := [0, 0, 0, 0, 0, 2, 2, 4, 6, 8]
+	const SPEED_PCT := [0, 0, 0, 0, 0, 3, 3, 6, 9, 12]
 	for level in range(1, 11):
 		var run := _isolated()
 		run.level = level
-		var bonus := maxi(0, level - 5)
-		var rate := (1.0 + .02 * bonus) / Sim.FIRE_INTERVAL
-		var speed := Sim.BULLET_SPEED * (1.0 + .03 * bonus)
+		var count := 7 if level >= 7 else mini(level + 1, 6)
+		var strength := maxi(1, level - 7)
+		var rate: float = (1.0 + RATE_PCT[level - 1] / 100.0) / .16
+		var speed: float = 3.85 * (1.0 + SPEED_PCT[level - 1] / 100.0)
+		_check(run.pellets() == count and run.damage() == strength, "Shotgun volley at level %d" % level)
 		_check(is_equal_approx(run.fire_interval(), 1.0 / rate) and is_equal_approx(run.bullet_speed(), speed),
 				"Shotgun rate and speed at level %d" % level)
-		if level not in [5, 6, 10]:
+		run.step(DT, Vector2.ZERO, Vector2.UP, true, false, false)
+		var valid := _count(run, "bullet") == count
+		for shot in run.bodies:
+			valid = valid and shot.hp == strength and is_equal_approx(shot.speed, speed)
+		_check(valid, "Emitted pellet count, damage and speed at level %d" % level)
+		if level < 5:
 			continue
 		# Count actual volleys at 60 Hz, allowing one shot at the window boundary.
-		for i in 12 * 60:
+		for i in range(1, 12 * 60):
 			run.step(DT, Vector2.ZERO, Vector2.UP, true, false, false)
 		_check(absf(_events.count("shoot") - rate * 12.0) <= 1.0 and is_equal_approx(run.bodies.back().speed, speed),
 				"Sustained fire and emitted pellet speed at level %d" % level)
@@ -121,8 +131,8 @@ func _weapon_scaling() -> void:
 	maxed.level = 10
 	maxed.step(DT, Vector2.ZERO, Vector2.UP, true, false, false)
 	var pellet := maxed.bodies[0]
-	_wait(maxed, deg_to_rad(100.0) / (Sim.BULLET_SPEED * 1.15) - DT - .0001)
-	_check(maxed.bodies.size() == 6 and pellet.distance < Sim.SHOT_RANGE, "Max-level volley lives until range limit")
+	_wait(maxed, deg_to_rad(100.0) / (3.85 * 1.12) - DT - .0001)
+	_check(maxed.bodies.size() == 7 and pellet.distance < Sim.SHOT_RANGE, "Max-level volley lives until range limit")
 	_wait(maxed, DT)
 	_check(maxed.bodies.is_empty() and is_equal_approx(pellet.pos.angle_to(Vector3.BACK), deg_to_rad(100.0)),
 			"Faster pellets still expire exactly 100 degrees away")
@@ -158,6 +168,23 @@ func _dash() -> void:
 	_check(_events.count("ready") == 1, "No repeated cue while already charged")
 	run.step(Sim.DASH_TIME, Vector2.ZERO, Vector2.UP, false, true, false)
 	_check(run.frame.z.distance_to(Vector3.UP) < .0001, "Stationary dash uses aim")
+
+
+func _dash_through_mixed_enemies() -> void:
+	var run := _isolated()
+	var spike := run._add("spike", Vector3.RIGHT, Vector3.UP, 0.)
+	run.elapsed = Sim.CYCLE_TIME - DT
+	_wait(run, Sim.BOSS_INTRO + .1)
+	if not run.boss:
+		_check(false, "Boss arrives alongside the spike")
+		return
+	# The boss is checked first. Passing through it must not mask the smaller target.
+	spike.pos = run.boss.pos
+	var toward := Vector2(spike.pos.x, -spike.pos.y).normalized()
+	run.step(Sim.DASH_TIME, toward, toward, false, true, false)
+	_check(run.kills == 1 and _count(run, "spike") == 0 and run.lives == 3
+			and run.boss != null and run.boss.hp == Sim.BOSS_HP,
+			"Dash destroys a surviving spike inside the boss without damaging the boss")
 
 
 func _impact_and_fragments() -> void:

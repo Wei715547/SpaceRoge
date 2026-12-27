@@ -81,9 +81,9 @@ func _dialog_top(title: String, height: float, close := true) -> float:
 func _manual() -> void:
 	var y := _dialog_top("操作说明",1008)
 	var steps := [
-		["拖动左下摇杆","控制飞行方向，飞船自动瞄准开火。"],
-		["点按冲刺","冲刺时无敌，能撞碎小怪、穿过首领。"],
-		["点按核弹","清除附近的敌人和弹幕，对首领造成伤害。"],
+		["拖动下方居中的摇杆","控制飞行方向，飞船自动瞄准开火。"],
+		["右下角点冲刺","冲刺时无敌，能撞碎小怪、穿过首领。"],
+		["左下角点核弹","清除附近的敌人和弹幕，对首领造成伤害。"],
 		["靠近晶石拾取","点上方补给站升级散弹、购买核弹和生命。"]]
 	for i in steps.size():
 		var p := Vector2(130,y+180.+104.*i)
@@ -106,7 +106,7 @@ func _manual() -> void:
 		var caption: String = ["得分 +%d"%Sim.POINTS_BONUS,"散弹升一级","核弹 +1","护盾挡伤并核爆"][i]
 		reward_icon(p,kind,20.)
 		txt(p+Vector2(35,0),caption,25,REWARD_COLORS[kind],0.)
-	txt(Vector2(360,y+817),"每轮第 3 分钟下陨石雨，第 6 分钟首领登场",25,SUN)
+	txt(Vector2(360,y+817),_cycle_hint(),25,SUN)
 	_button(Rect2(169,y+872,382,84),"home","知道了","",true,34)
 
 
@@ -155,14 +155,7 @@ func _shop(run: Sim) -> void:
 		if i == 0:
 			for j in Sim.MAX_LEVEL:
 				box(Rect2(96+j*53,top+132,49,8),MINT if j < run.level else INK,4)
-			var info := "下一级齐射 %d 发" % (run.pellets()+1)
-			if run.level >= Sim.FULL_SPREAD_LEVEL:
-				var next := int(not full)
-				var bonus := run.bonus_levels()+next
-				info = "%s  伤害 %d  射速 +%d%%  弹速 +%d%%" % [
-					"已满级" if full else "下一级",run.damage()+next,
-					roundi(bonus*Sim.FIRE_RATE_STEP*100.),roundi(bonus*Sim.BULLET_SPEED_STEP*100.)]
-			txt(Vector2(360,top+173),info,24,MINT)
+			txt(Vector2(360,top+173),_gun_tip(run,true),24,MINT)
 	txt(Vector2(360,y+771),"装备本局有效，剩余晶石带入下一局",25,SOFT)
 	_button(Rect2(156,y+813,408,86),"launch" if prep else "resume","出发" if prep else "继续战斗","play",true,36)
 

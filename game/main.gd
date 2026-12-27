@@ -56,6 +56,7 @@ func _ready() -> void:
 	fx.stage = stage
 	$Interface.add_child(fx)
 	var win := get_window()
+	win.title = "星球守卫战"
 	win.min_size = Vector2i(320,320)
 	if win.size.x > win.size.y:
 		_landscape_size = win.size

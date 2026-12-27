@@ -8,8 +8,10 @@ const GUN_COST := 80
 const BOMB_COST := 100
 const LIFE_COST := 300
 const MAX_LEVEL := 10
-const MAX_PELLETS := 6
-const FULL_SPREAD_LEVEL := MAX_PELLETS - 1
+# Each column is a weapon level, starting at 1. Level 7 adds only a pellet.
+const PELLETS_BY_LEVEL :=     [2, 3, 4, 5, 6, 6, 7, 7, 7, 7]
+const DAMAGE_BY_LEVEL :=      [1, 1, 1, 1, 1, 1, 1, 1, 2, 3]
+const SPEED_STEPS_BY_LEVEL := [0, 0, 0, 0, 0, 1, 1, 2, 3, 4]
 const FIRE_RATE_STEP := .02
 const BULLET_SPEED_STEP := .03
 const PLAYER_RADIUS := .057
@@ -27,11 +29,11 @@ const WINDUP_TIME := .9
 const BARRAGE_COUNT := 12
 const BARRAGE_COOLDOWN := 2.45
 const ENEMY_BULLET_SPEED := .85
-const CYCLE_TIME := 360.0
-const RAIN_START := 180.0
+const CYCLE_TIME := 300.0
+const HP_GROWTH_PER_CYCLE := .50
+const RAIN_START := CYCLE_TIME * .5
 const RAIN_TIME := 15.0
 const RAIN_WARNING := .83
-const RAIN_LIFETIME := 4.0
 const RAIN_INTERVAL := .116
 const RAIN_NEAR := .15
 const RAIN_FAR := .60
@@ -190,25 +192,25 @@ func buy(item: String) -> bool:
 	return true
 
 
-func pellets() -> int:
-	return mini(level + 1, MAX_PELLETS)
+func pellets(at_level: int = level) -> int:
+	return PELLETS_BY_LEVEL[at_level - 1]
 
 
-func bonus_levels() -> int:
-	return maxi(0, level - FULL_SPREAD_LEVEL)
+func damage(at_level: int = level) -> int:
+	return DAMAGE_BY_LEVEL[at_level - 1]
 
 
-func damage() -> int:
-	return 1 + bonus_levels()
+func speed_steps(at_level: int = level) -> int:
+	return SPEED_STEPS_BY_LEVEL[at_level - 1]
 
 
 # Bonuses add against the base stats. Frequency is the inverse of the interval.
 func fire_interval() -> float:
-	return FIRE_INTERVAL / (1.0 + bonus_levels() * FIRE_RATE_STEP)
+	return FIRE_INTERVAL / (1.0 + speed_steps() * FIRE_RATE_STEP)
 
 
 func bullet_speed() -> float:
-	return BULLET_SPEED * (1.0 + bonus_levels() * BULLET_SPEED_STEP)
+	return BULLET_SPEED * (1.0 + speed_steps() * BULLET_SPEED_STEP)
 
 
 func step(dt: float, move: Vector2, aim: Vector2, firing: bool, dash_pressed: bool, bomb_pressed: bool) -> void:
@@ -343,6 +345,15 @@ func cycle_time() -> float:
 	return fposmod(elapsed + .000001, CYCLE_TIME)
 
 
+func _cycle_index() -> int:
+	return floori((elapsed + .000001) / CYCLE_TIME)
+
+
+# Apply once at spawn, using first-cycle HP at the same point in the wave.
+func _spawn_hp(base_hp: int, cycle_index: int) -> int:
+	return roundi(base_hp * (1.0 + HP_GROWTH_PER_CYCLE * cycle_index))
+
+
 func _speed_progress() -> float:
 	var start := RAIN_START + RAIN_TIME
 	return clampf((cycle_time() - start) / (CYCLE_TIME - start), 0., 1.)
@@ -350,7 +361,7 @@ func _speed_progress() -> float:
 
 func _schedule(dt: float, move := Vector2.ZERO) -> void:
 	var t := cycle_time()
-	var cycle := floori((elapsed + .000001) / CYCLE_TIME)
+	var cycle := _cycle_index()
 	if cycle > _boss_cycle and t <= dt + .000002:
 		_boss_cycle = cycle
 		if not boss:
@@ -363,7 +374,6 @@ func _schedule(dt: float, move := Vector2.ZERO) -> void:
 	if t >= RAIN_START and t < RAIN_START + RAIN_TIME:
 		if _rain_cycle != cycle:
 			_rain_cycle = cycle
-			_clear_field(false)
 			rain_active = true
 			_next_rain = t
 			event.emit("rain_start", frame.z, cycle+1)
@@ -419,7 +429,8 @@ func _normal_wave(dt: float, t: float) -> void:
 	var existing_elite: Body
 	var elites := 0
 	for b in bodies:
-		if b.kind in REWARDS:
+		# Leftover shower debris must not block the return of ordinary waves.
+		if not b.rain and b.kind in REWARDS:
 			count += 1
 			if b.kind == "elite":
 				existing_elite = b
@@ -444,19 +455,21 @@ func _normal_wave(dt: float, t: float) -> void:
 			pos = (frame.z * cos(arc) - toward * sin(arc)).normalized()
 		var aim := frame.z.slide(pos).normalized()
 		var b: Body
+		var base_hp: int
 		if elite_wave:
 			b = _add("elite", pos, aim, lerpf(.26, .36, acceleration))
-			b.hp = 12 + int(pressure * 24)
+			base_hp = 12 + int(pressure * 24)
 			b.cooldown = .35
 		elif t >= 18 and (_drops % 4 == 0 or _rng.randf() < pressure * .23):
 			b = _add("spike", pos, aim, lerpf(.34, .525, acceleration))
-			b.hp = 3 + int(pressure * 10)
+			base_hp = 3 + int(pressure * 10)
 		else:
 			if _drops > 0:
 				aim = aim.rotated(pos, _rng.randf_range(-.62, .62))
 			b = _add("rock", pos, aim, _rng.randf_range(.16, .235) + acceleration * .07)
-			b.hp = 5 + int(pressure * 13)
+			base_hp = 5 + int(pressure * 13)
 			b.glowing = _loot_rng.randf() < GLOW_CHANCE
+		b.hp = _spawn_hp(base_hp, _cycle_index())
 		b.warning = WARNING_TIME
 		event.emit("warning", pos, 0)
 		angle += .56 if elite_wave else _rng.randf_range(1.75, 3.94)
@@ -513,12 +526,6 @@ func _advance(dt: float) -> void:
 				if b.kind == "spike":
 					if absf(frame.z.dot(b.pos)) < .999999:
 						b.dir = frame.z.slide(b.pos).normalized()
-				elif b.rain:
-					# Shrink the collider with the visible rock at the end of its path.
-					b.radius = RAIN_RADIUS * (1. - smoothstep(RAIN_LIFETIME-.24,RAIN_LIFETIME,b.age))
-					if b.radius < .004:
-						_retire(b)
-						continue
 				elif b.age > 24 and b.pos.dot(frame.z) < 0:
 					# Retire old drifting debris only on the far side.
 					_retire(b)
@@ -536,13 +543,13 @@ func _separate(moving: Body, fixed: Body) -> void:
 
 
 func _begin_boss() -> void:
-	_clear_field(false)
 	rain_active = false
 	_elite_waves = 0
 	_drops = 0
 	_boss_volley = 0
 	_passing_boss = false
-	boss_max_hp = BOSS_HP
+	# The boss at 5:00 closes the first cycle, so it still has base HP.
+	boss_max_hp = _spawn_hp(BOSS_HP, _boss_cycle - 1)
 	var toward := (-frame.x + frame.y*.43).normalized()
 	var pos := (frame.z*cos(.76) + toward*sin(.76)).normalized()
 	boss = _add("boss", pos, frame.z.slide(pos).normalized(), .32)
@@ -727,7 +734,9 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 			if not _passing_boss:
 				_passing_boss = true
 				_take_hit()
-			break
+				break
+			# A dash can still hit an enemy sharing the boss's position.
+			continue
 		if dashing:
 			_break(b, false)
 		elif invulnerable <= 0 and (b.kind != "shard" or b.age >= .18):
