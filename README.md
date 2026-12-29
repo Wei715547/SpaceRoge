@@ -1,6 +1,6 @@
 # 星辰守卫者
 
-[横屏首页](previews/title.png) · [竖屏首页](previews/PortraitTitle.png)
+[微信加载页](previews/WeChatLoading.png) · [微信首页](previews/WeChatTitle.png) · [横屏首页](previews/title.png) · [竖屏首页](previews/PortraitTitle.png)
 
 驾驶战机在草地小星球的球面轨道上飞行，击碎陨石，躲开弹幕、冲撞和延时爆炸，每五分钟迎战一位首领。
 
@@ -43,7 +43,7 @@
 
 ## 在 Godot 里按阶段试怪
 
-战斗中，顶部的钻石加号每次增加 1,000 晶石并保存，黄色双箭头每次前进一个阶段。与下方键盘快捷键共用同一套测试逻辑。按住摇杆时也可用另一根手指点击。
+[竖屏测试按钮截图](previews/PortraitTestButtons.png) · 战斗中，顶部的钻石加号每次增加 1,000 晶石并保存，黄色双箭头每次前进一个阶段。与下方键盘快捷键共用同一套测试逻辑。按住摇杆时也可用另一根手指点击。
 
 **正式发布前**，打开 `SpaceRoge.tscn`，选中根节点，在检查器中取消勾选 **Show Test Buttons**（`show_test_buttons`）并保存。此开关同时控制竖屏预览、移动端和微信小游戏中的两个按钮。修改后需重新导出才能更新已生成的包。
 
@@ -59,7 +59,15 @@
 
 按键按照当前战况跳转。陨石雨自然结束后再按，会直接进入本轮首领战。每次跳转清掉旧敌人、双方子弹和预警，保留生命、装备、分数与场上掉落。跳过首领有击破动画，不额外计分或发放奖励。
 
+[连续九次按键的实机演示](previews/StageSkip.mp4)
+
 ## 三组敌人轮换
+
+[闭环潮汐与幽潮水母特效 · 横屏](previews/TideRings.mp4) · [普通走位与半血冲刺 · 竖屏](previews/TideRingsPortrait.mp4) · [熔炉甲皇五连发与二连冲](previews/MagmaKing.mp4)
+
+横屏演示先展示女王的两种攻击节奏，约第 11 秒开始展示泡泡蜇和提灯使。竖屏演示使用自动瞄准。视频均用 Godot 实机录制，采用独立存档、预设走位和分段选取的战斗进度。第二段女王战直接从半血以下开始。招式说明仅供演示。
+
+早期录制保留了旧版首领招式，供对比。[熔甲虫群](previews/BeetleSquad.mp4) · [幽潮水母](previews/TideSquad.mp4) · [竖屏双首领战](previews/PortraitBossDuel.mp4) · [女王 24 轮三向齐射](previews/TideQueen.mp4)
 
 | 轮次 | 小怪 | 精英 | 首领 | 首次登场时间 |
 | --- | --- | --- | --- | --- |
