@@ -1,6 +1,27 @@
 # 星辰守卫者 · 微信小游戏
 
-在微信开发者工具选择「小游戏 → 导入项目」，打开含有 `game.js`、`game.json` 和 `project.config.json` 的 `build/wechat` 目录。使用压缩包时先解压外层 ZIP，保持 `subpacks/godot.zip` 和 `engine/godot.wasm.br` 原样。当前本地工程使用微信提供的小游戏测试号。若导入时提示游客 AppID 不可用，点击 AppID 旁的「测试号」，选择「不使用云服务」。
+在微信开发者工具选择「小游戏 → 导入项目」。普通包导入 `build/wechat`，排行榜包导入 `build/wechat-rank`。使用压缩包时先解压外层 ZIP，保持 `subpacks/godot.zip` 和 `engine/godot.wasm.br` 原样。普通包可使用测试号，排行榜包需要与云环境关联的小游戏 AppID。
+
+## 排行榜包
+
+首次使用请按[微信排行榜接入](RANKING.md)创建私有数据库集合和索引，并部署云函数。排行榜包将游戏和云函数分放在 `minigame/` 与 `cloudfunctions/`。构建只在临时副本中关闭调试按钮，本地编辑器工程的开关保留。
+
+使用下方「重建」列出的依赖，从工程根目录运行。需要完整环境 ID，可从微信云开发控制台复制。
+
+```powershell
+$appId = (Get-Content .\build\wechat\project.config.json -Raw | ConvertFrom-Json).appid
+$cloudEnv = Read-Host "微信云开发环境 ID"
+$target = Join-Path $PWD ("build\wechat-rank-" + (Get-Date -Format yyyyMMdd-HHmmss))
+.\tools\wechat\build.ps1 -Archives "$env:TEMP\mg_research\downloads" -AppId $appId -CloudEnv $cloudEnv -Output $target
+```
+
+本地回归测试可在 Node.js 24 与 Godot 4.8 中执行。模拟测试不会连接云环境。
+
+```powershell
+node --test tests/wechat/*.test.js
+godot --headless --path . --script res://tests/wechat/ranks_test.gd
+godot --path . --resolution 540x1020 --audio-driver Dummy --script res://tests/wechat/ranks_test.gd -- --capture
+```
 
 可在「详情 → 基本信息 → 本地代码」展开包体统计。主包包含加载画面和适配脚本，两个普通分包分别提供 Godot 引擎和游戏资源。冷启动时需要同时加载这两个包。分包限制以[微信小游戏官方说明](https://developers.weixin.qq.com/minigame/dev/guide/base-ability/code-package.html)为准。
 
@@ -18,7 +39,7 @@
 - [Godot Mini Game v0.3.4](https://github.com/AnranS/godot_for_minigame/releases/tag/v0.3.4) 的 `godot_mini_game_v0.3.4.zip`
 - 同一插件的匹配引擎模板 `godot_minigame_template_4.7.2-stable_emsdk-4.0.3_2d-full_release_abi-1_r2.zip`
 
-从工程根目录用 PowerShell 7 运行。以下命令沿用已导入工程的测试号，只生成新目录，保留开发者工具中的项目和个人配置。需要同时生成外层压缩包时，去掉 `-NoZip`。
+从工程根目录用 PowerShell 7 运行。以下命令沿用已导入工程的 AppID，生成新的普通包，保留开发者工具中的项目和个人配置。需要同时生成外层压缩包时，去掉 `-NoZip`。
 
 ```powershell
 $testId = (Get-Content .\build\wechat\project.config.json -Raw | ConvertFrom-Json).appid

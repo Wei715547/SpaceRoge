@@ -15,7 +15,11 @@ func _home() -> void:
 		sparkle(p,9.+2.6*cos(_time*2.3+i*1.7),MILK if i%2 else SUN)
 	var top := planet_y+306.+extra*.18
 	_button(Rect2(151,top,418,92),"start","继续游戏" if game.active_run else "开始游戏","play",true,40)
-	_button(Rect2(175,top+122,370,80),"guide","操作说明","manual",false,33)
+	if game.ranks:
+		_button(Rect2(113,top+122,244,80),"guide","操作说明","manual",false,30)
+		_button(Rect2(383,top+122,224,80),"ranks","排行榜","ranks",false,30)
+	else:
+		_button(Rect2(175,top+122,370,80),"guide","操作说明","manual",false,33)
 	var y := top+260.+minf(42.,extra*.09)
 	var score_width := counter.get_string_size(str(game.best),HORIZONTAL_ALIGNMENT_LEFT,-1,34).x
 	var x := 360.-(156.+score_width)*.5
@@ -181,4 +185,9 @@ func _results(run: Sim) -> void:
 		txt(p,title,25,SOFT)
 		txt(p+Vector2(0,54),value,33,MINT if i==2 else MILK,.5,0,counter)
 	_button(Rect2(158,y+505,404,86),"start","再来一局","play",true,35)
-	_button(Rect2(158,y+621,404,80),"home","返回主菜单","back",false,31)
+	if game.ranks:
+		_button(Rect2(105,y+621,256,80),"home","返回主菜单","back",false,29)
+		_button(Rect2(385,y+621,230,80),"ranks","排行榜","ranks",false,30)
+		txt(Vector2(360,y+810),game.ranks.status_text(),24,ICE,.5,4)
+	else:
+		_button(Rect2(158,y+621,404,80),"home","返回主菜单","back",false,31)

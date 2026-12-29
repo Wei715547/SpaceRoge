@@ -142,6 +142,7 @@ func medal(p: Vector2, r: float) -> void:
 
 func icon(p: Vector2, kind: String, r: float, c: Color) -> void:
 	match kind:
+		"ranks": medal(p,r*1.18)
 		"test_gems":
 			gem(p-Vector2(.16,.15)*r,r*.84)
 			var plus := p+Vector2(.54,.49)*r

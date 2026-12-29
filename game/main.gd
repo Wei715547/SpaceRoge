@@ -3,6 +3,7 @@ extends Node3D
 const Sim := preload("res://game/simulation.gd")
 const Hud := preload("res://ui/hud.gd")
 const PortraitHud := preload("res://ui/portrait_hud.gd")
+const RankBoard := preload("res://ui/rank_board.gd")
 const LANDSCAPE_UI := preload("res://ui/LandscapeUI.tscn")
 const PORTRAIT_UI := preload("res://ui/PortraitUI.tscn")
 const Desktop := preload("res://input/desktop.gd")
@@ -14,7 +15,7 @@ const START_GEMS := 0
 const DEBUG_GEMS := 1000
 const WIDE := Vector2i(1280,720)
 const TALL := Vector2i(720,1280)
-enum Screen { HOME, GUIDE, EQUIP, ACTIVE, PAUSE, SHOP, EXPLODING, RESULT }
+enum Screen { HOME, GUIDE, EQUIP, ACTIVE, PAUSE, SHOP, EXPLODING, RESULT, RANKS }
 
 @export var start_portrait := false
 ## 在竖屏战斗中显示加晶石和跳阶段按钮，移动端和微信导出包也会生效。正式发布前取消勾选。
@@ -24,6 +25,9 @@ var save_path := "user://flight.cfg"
 var run := Sim.new()
 var screen := Screen.HOME
 var hud: Hud
+var ranks: RankBoard
+var _before_ranks := Screen.HOME
+var _practice := false
 var portrait := false
 var stick := Joystick.new()
 var auto_aim := AutoAim.new()
@@ -68,6 +72,8 @@ func _ready() -> void:
 	if tall and win.size.x > win.size.y and _can_resize():
 		_resize_preview(true)
 	_layout(tall)
+	if OS.has_feature("wechat_rank"):
+		_install_ranks(JavaScriptBridge.get_interface("spaceRanks"))
 	win.size_changed.connect(_on_resize)
 	stage.update_view(run, 0., true, false)
 	run.event.connect(_event)
@@ -76,6 +82,15 @@ func _ready() -> void:
 		_owns_window = true
 		get_tree().auto_accept_quit = false
 		get_window().close_requested.connect(_close)
+
+
+func _install_ranks(bridge) -> void:
+	ranks = RankBoard.new()
+	ranks.game = self
+	ranks.bridge = bridge
+	ranks.hide()
+	$Interface.add_child(ranks)
+	ranks.fit_to(hud)
 
 
 func _can_resize() -> bool:
@@ -129,6 +144,8 @@ func _layout(tall: bool) -> void:
 	_update_cursor()
 	hud.size = Vector2(TALL.x,canvas.y) if tall else canvas
 	hud.position = Vector2((canvas.x-hud.size.x)*.5,0.)
+	if ranks:
+		ranks.fit_to(hud)
 	stick.reset()
 	fx.size = canvas
 	stage.layout(canvas,tall)
@@ -173,6 +190,13 @@ func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _switch(target: Screen) -> void:
+	if ranks and screen == Screen.RANKS:
+		ranks.dismiss()
+		hud.show()
+	if ranks and target == Screen.RANKS:
+		_before_ranks = screen
+		hud.hide()
+		ranks.open()
 	screen = target
 	_clear_controls()
 	_update_cursor()
@@ -188,6 +212,7 @@ func _notification(what: int) -> void:
 
 func _prepare() -> void:
 	active_run = false
+	_practice = false
 	new_record = false
 	earned = 0
 	run.reset(randi(), bank)
@@ -219,6 +244,13 @@ func test_buttons_enabled() -> bool:
 
 func action(id: String) -> void:
 	if id == "" or _closing:
+		return
+	if screen == Screen.RANKS:
+		sound.play("click")
+		if id == "back":
+			_switch(_before_ranks)
+		else:
+			ranks.action(id)
 		return
 	if id == "test_gems" or id == "test_stage":
 		if test_buttons_enabled():
@@ -259,6 +291,9 @@ func action(id: String) -> void:
 		"resume": _switch(Screen.ACTIVE)
 		"shop": _switch(Screen.SHOP)
 		"guide": _switch(Screen.GUIDE)
+		"ranks":
+			if ranks and portrait and screen in [Screen.HOME, Screen.RESULT]:
+				_switch(Screen.RANKS)
 		"home": _switch(Screen.HOME)
 		"quit": _close()
 		"back":
@@ -272,6 +307,7 @@ func _run_test_action(id: String) -> void:
 	if _closing:
 		return
 	if id == "test_gems":
+		_practice = true
 		# Keep pending equipment purchases separate from the saved wallet.
 		bank += DEBUG_GEMS
 		run.gems += DEBUG_GEMS
@@ -280,6 +316,7 @@ func _run_test_action(id: String) -> void:
 		return
 	if id != "test_stage" or screen != Screen.ACTIVE:
 		return
+	_practice = true
 	auto_aim.reset()
 	fx.reset()
 	stage.reset()
@@ -352,7 +389,7 @@ func _input(ev: InputEvent) -> void:
 
 
 func _press(id: int) -> void:
-	var target := hud.hit(pointer)
+	var target := ranks.hit(pointer) if screen == Screen.RANKS else hud.hit(pointer)
 	if not target.is_empty():
 		action(target)
 	elif screen == Screen.ACTIVE:
@@ -408,6 +445,8 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 		"over":
 			new_record = run.score > best
 			best = maxi(best, run.score)
+			if ranks and active_run:
+				ranks.finish(run.score, run.kills, run.elapsed, _practice)
 			active_run = false
 			_finish = 1.1
 			_switch(Screen.EXPLODING)
@@ -436,9 +475,12 @@ func _process(dt: float) -> void:
 		_finish -= dt
 		if _finish <= 0.:
 			_switch(Screen.RESULT)
-	var home := screen == Screen.HOME or screen == Screen.GUIDE
+	var home := screen in [Screen.HOME, Screen.GUIDE, Screen.RANKS]
 	var show_world := active_run or screen in [Screen.EXPLODING,Screen.RESULT]
 	stage.update_view(run, dt, home, show_world)
 	if playing:
 		fx.advance(dt)
-	hud.advance(dt)
+	if screen == Screen.RANKS:
+		ranks.advance(dt)
+	else:
+		hud.advance(dt)

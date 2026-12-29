@@ -3,10 +3,12 @@
 param(
     [Parameter(Mandatory)] [string]$Archives,
     [ValidatePattern('^(touristappid|wx[0-9a-fA-F]{16})$')] [string]$AppId = 'touristappid',
+    [ValidatePattern('^[a-z0-9-]+$')] [string]$CloudEnv,
     [string]$Output = "$PSScriptRoot\..\..\build\wechat",
     [switch]$NoZip
 )
 $ErrorActionPreference = 'Stop'
+if ($CloudEnv -and $AppId -eq 'touristappid') { throw 'Ranking builds need a registered -AppId' }
 $project = (Resolve-Path "$PSScriptRoot\..\..").Path
 $Archives = (Resolve-Path -LiteralPath $Archives).Path
 $Output = [IO.Path]::GetFullPath($Output)
@@ -35,6 +37,13 @@ $config = Get-Content "$project\project.godot" -Raw
 $config.Replace('"4.8"', '"4.7"') | Set-Content "$source\project.godot" -Encoding utf8NoBOM
 $presets = Get-Content "$project\export_presets.cfg" -Raw
 $presets = $presets.Replace('custom_features="portrait"', 'custom_features="portrait,wechat"')
+if ($CloudEnv) {
+    $presets = $presets.Replace('"portrait,wechat"', '"portrait,wechat,wechat_rank"')
+    # Debug actions must not mint leaderboard scores. Keep the editor scene unchanged.
+    $scene = Get-Content "$source\SpaceRoge.tscn" -Raw
+    $scene.Replace('show_test_buttons = true','show_test_buttons = false') |
+        Set-Content "$source\SpaceRoge.tscn" -Encoding utf8NoBOM
+}
 $presets.Replace('exclude_filter="','exclude_filter="addons/*,') | Set-Content "$source\export_presets.cfg" -Encoding utf8NoBOM
 & $godot --headless --path $source --import *> "$work\import.log"
 if ($LASTEXITCODE -or (Select-String 'ERROR:' "$work\import.log" -Quiet)) { throw "Import failed, see $work\import.log" }
@@ -54,6 +63,18 @@ $settings = Get-Content "$raw\project.config.json" -Raw | ConvertFrom-Json
 $settings.description = '星辰守卫者 · 竖屏版'
 $settings.projectname = 'SpaceRoge-WeChat'
 $settings.setting.urlCheck = $true
+if ($CloudEnv) {
+    $settings.projectname = 'SpaceRoge-Ranking'
+    $settings | Add-Member -Force -NotePropertyMembers @{
+        miniprogramRoot = 'minigame/'
+        cloudfunctionRoot = 'cloudfunctions/'
+    }
+    $game = Get-Content "$bundle\game.json" -Raw | ConvertFrom-Json
+    $game | Add-Member -Force -NotePropertyName openDataContext -NotePropertyValue 'openDataContext'
+    $game | ConvertTo-Json -Depth 10 | Set-Content "$bundle\game.json" -Encoding utf8NoBOM
+    Copy-Item -LiteralPath "$PSScriptRoot\openDataContext" -Destination $bundle -Recurse
+    Copy-Item -LiteralPath "$PSScriptRoot\ranking.js" -Destination "$bundle\js"
+}
 $settings | ConvertTo-Json -Depth 12 | Set-Content "$bundle\project.config.json" -Encoding utf8NoBOM
 
 $loader = Get-Content "$bundle\js\loader.js" -Raw
@@ -104,6 +125,16 @@ foreach ($required in 'install("subpacks")','"subpacks/godot.zip"','"images/star
                        'this.ratingImage = null','drawLoadingScreen(this.loadingCtx') {
     if (!$loader.Contains($required)) { throw "Loader template changed, missing $required" }
 }
+if ($CloudEnv) {
+    $loader = 'import { createRankBridge } from "./ranking";' + [Environment]::NewLine + $loader
+    $loader = $loader.Replace('const godotSdk = new GodotSDK();',
+        "const spaceRanks = createRankBridge(_api, '$CloudEnv');" + [Environment]::NewLine + 'const godotSdk = new GodotSDK();')
+    $loader = $loader.Replace('_safeSet(target, "godotSdk", godotSdk);',
+        '_safeSet(target, "godotSdk", godotSdk); _safeSet(target, "spaceRanks", spaceRanks);')
+    if (!$loader.Contains('const spaceRanks =') -or !$loader.Contains('"spaceRanks", spaceRanks')) {
+        throw 'Cannot register leaderboard bridge in this template'
+    }
+}
 $loader | Set-Content "$bundle\js\loader.js" -Encoding utf8NoBOM
 $pack = [IO.Compression.ZipFile]::OpenRead("$bundle\subpacks\godot.zip")
 try {
@@ -129,6 +160,19 @@ $assets = Get-PackageBytes "$bundle\subpacks"
 $main = $total - $engine - $assets
 if ($main -gt 4MB -or $total -gt 30MB) { throw "WeChat package budget exceeded" }
 Write-Host "Bytes: main=$main engine=$engine resources=$assets total=$total"
+if ($CloudEnv) {
+    # The game upload root and private server sources are siblings in the IDE.
+    $workspace = "$work\rank-project"
+    New-Item -ItemType Directory -Path "$workspace\minigame","$workspace\cloudfunctions\spaceRank" | Out-Null
+    Copy-Item -LiteralPath "$bundle\project.config.json" -Destination $workspace
+    Get-ChildItem -LiteralPath $bundle | Where-Object Name -ne 'project.config.json' |
+        Copy-Item -Destination "$workspace\minigame" -Recurse
+    Copy-Item -LiteralPath "$PSScriptRoot\RANKING.md" -Destination $workspace
+    foreach ($name in 'index.js','ranking.js','package.json') {
+        Copy-Item -LiteralPath "$PSScriptRoot\cloudfunctions\spaceRank\$name" -Destination "$workspace\cloudfunctions\spaceRank"
+    }
+    $bundle = $workspace
+}
 $parent = Split-Path -Parent $Output
 New-Item -ItemType Directory -Force -Path $parent | Out-Null
 if ($parent -eq "$project\build" -and !(Test-Path "$parent\.gdignore")) {
