@@ -5,6 +5,7 @@
  */
 
 import "./libs/godot";
+import { drawLoadingScreen } from "./loading_screen";
 import { BRIDGE_GLOBAL_NAME, GodotSDK } from "./libs/sdk";
 import { waitForImage } from "./image_loader";
 import { PlatformRuntime } from "./platform_runtime";
@@ -21,13 +22,8 @@ function _debugLog(...args) {
 
 const LoaderConfig = {
   logo: "images/logo.png",
-  background: "images/background.png",
-  iconWidth: 128,
-  iconHeight: 128,
-  backgroundColor: "#0a1032",
-  loadingBarHeight: 20,
-  loadingBarColor: "#2289ce",
-  loadingBarBgColor: "#212e64",
+  background: "images/stardust.jpg",
+  rating: "images/p_8.png",
 };
 
 const fallbackCrypto = {
@@ -123,6 +119,8 @@ class Loader {
     this.bgImage.src = this.config.background;
     this.logoImage = _api.createImage();
     this.logoImage.src = this.config.logo;
+    this.ratingImage = _api.createImage();
+    this.ratingImage.src = this.config.rating;
 
     const [tex, clean] = this._initWebgl();
     this.screenTexture = tex;
@@ -170,27 +168,8 @@ class Loader {
 
   _drawLoading() {
     if (this._loadingSurfaceCleaned || this.state === "disposed") return;
-    const ctx = this.loadingCtx;
     const size = this._syncLoadingSurfaceSize();
-    const w = size.width, h = size.height;
-
-    ctx.fillStyle = this.config.backgroundColor;
-    ctx.fillRect(0, 0, w, h);
-    if (this.bgImage.complete) ctx.drawImage(this.bgImage, 0, 0, w, h);
-    if (this.logoImage.complete) {
-      const iw = Math.min(w * 0.74, 320), ih = iw * 0.61;
-      ctx.drawImage(this.logoImage, (w - iw) / 2, h / 3 - ih / 3, iw, ih);
-    }
-
-    const barW = w - 48, barX = (w - barW) / 2, barY = h - this.config.loadingBarHeight / 2 - 100;
-    const pct = this.progress / 3;
-    ctx.fillStyle = this.config.loadingBarBgColor;
-    ctx.fillRect(barX, barY, barW, this.config.loadingBarHeight);
-    ctx.fillStyle = this.config.loadingBarColor;
-    ctx.fillRect(barX, barY, pct * barW, this.config.loadingBarHeight);
-    ctx.font = "16px sans-serif"; ctx.fillStyle = "#fff"; ctx.textAlign = "center";
-    ctx.fillText(`${(pct * 100).toFixed(1)}%`, w / 2, barY + this.config.loadingBarHeight - 4);
-
+    drawLoadingScreen(this.loadingCtx, size, PlatformRuntime.getSystemInfo(), this);
     this._blit();
   }
 
@@ -261,11 +240,12 @@ class Loader {
       // Do not block engine subpackage download on splash image decoding.
       // Repaint the loading screen only if at least one splash image finishes
       // decoding asynchronously after the initial draw.
-      const needImageRepaint = !this.bgImage.complete || !this.logoImage.complete;
+      const needImageRepaint = !this.bgImage.complete || !this.logoImage.complete || !this.ratingImage.complete;
       const imagesPromise = needImageRepaint
         ? Promise.all([
             waitForImage(this.bgImage),
             waitForImage(this.logoImage),
+            waitForImage(this.ratingImage),
           ]).then(() => {
             if (!this._loadingSurfaceCleaned && this.state !== "disposed") {
               this._drawLoading();
@@ -416,6 +396,7 @@ class Loader {
     this.loadingCtx = null;
     this.bgImage = null;
     this.logoImage = null;
+    this.ratingImage = null;
     this.screenTexture = null;
     this.screenCtx = null;
     this.cleanWebgl = null;

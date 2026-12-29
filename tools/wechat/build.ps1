@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)] [string]$Archives,
     [ValidatePattern('^(touristappid|wx[0-9a-fA-F]{16})$')] [string]$AppId = 'touristappid',
-    [string]$Output = "$PSScriptRoot\..\..\build\wechat"
+    [string]$Output = "$PSScriptRoot\..\..\build\wechat",
+    [switch]$NoZip
 )
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -42,12 +43,15 @@ if ($LASTEXITCODE -or (Select-String 'ERROR:' "$work\export.log" -Quiet)) { thro
 
 # Only ship public runtime files. Keep both subpackages ordinary and install
 # both before the engine starts. This preserves the adapter's local WASM path.
-Copy-Item -Path "$raw\*.js","$raw\game.json","$raw\js","$raw\images","$raw\audio","$raw\subpacks" -Destination $bundle -Recurse
+Copy-Item -Path "$raw\*.js","$raw\game.json","$raw\js","$raw\audio","$raw\subpacks" -Destination $bundle -Recurse
+New-Item -ItemType Directory "$bundle\images" | Out-Null
+Copy-Item -LiteralPath "$raw\images\logo.png","$PSScriptRoot\stardust.jpg","$PSScriptRoot\p_8.png" -Destination "$bundle\images"
+Copy-Item -LiteralPath "$PSScriptRoot\loading_screen.js" -Destination "$bundle\js"
 New-Item -ItemType Directory "$bundle\engine" | Out-Null
 Copy-Item -Path "$raw\engine\game.js","$raw\engine\godot.wasm.br" -Destination "$bundle\engine"
 Copy-Item -LiteralPath "$raw\engine\godot.zip" -Destination "$bundle\subpacks"
 $settings = Get-Content "$raw\project.config.json" -Raw | ConvertFrom-Json
-$settings.description = '星球守卫战 · 竖屏版'
+$settings.description = '星辰守卫者 · 竖屏版'
 $settings.projectname = 'SpaceRoge-WeChat'
 $settings.setting.urlCheck = $true
 $settings | ConvertTo-Json -Depth 12 | Set-Content "$bundle\project.config.json" -Encoding utf8NoBOM
@@ -64,9 +68,42 @@ $method = @'
 '@
 $loader = $loader -replace '(?s)  async loadSubpackages\(\) \{.*?\r?\n  \}', $method
 $loader = $loader.Replace('"engine/godot.zip"', '"subpacks/godot.zip"')
-$loader = $loader.Replace('const iw = this.config.iconWidth, ih = this.config.iconHeight;', 'const iw = Math.min(w * 0.74, 320), ih = iw * 0.61;')
-$loader = $loader.Replace('#478CBF','#2289ce').Replace('#444"','#212e64"').Replace('#282c34','#0a1032')
-if (!$loader.Contains('install("subpacks")') -or !$loader.Contains('"subpacks/godot.zip"')) { throw 'Loader template changed' }
+# Extend the template's image lifecycle; keep its DPR and WebGL ownership intact.
+$loader = $loader -replace '(?s)const LoaderConfig = \{.*?\n\};', @'
+const LoaderConfig = {
+  logo: "images/logo.png",
+  background: "images/stardust.jpg",
+  rating: "images/p_8.png",
+};
+'@
+$loader = $loader.Replace('import "./libs/godot";', @'
+import "./libs/godot";
+import { drawLoadingScreen } from "./loading_screen";
+'@)
+$loader = $loader.Replace('    this.logoImage.src = this.config.logo;', @'
+    this.logoImage.src = this.config.logo;
+    this.ratingImage = _api.createImage();
+    this.ratingImage.src = this.config.rating;
+'@)
+$loader = $loader.Replace('!this.logoImage.complete;', '!this.logoImage.complete || !this.ratingImage.complete;')
+$loader = $loader.Replace('            waitForImage(this.logoImage),', @'
+            waitForImage(this.logoImage),
+            waitForImage(this.ratingImage),
+'@)
+$loader = $loader.Replace('    this.logoImage = null;', @'
+    this.logoImage = null;
+    this.ratingImage = null;
+'@)
+$loader = $loader -replace '(?s)    const ctx = this\.loadingCtx;.*?    this\._blit\(\);', @'
+    const size = this._syncLoadingSurfaceSize();
+    drawLoadingScreen(this.loadingCtx, size, PlatformRuntime.getSystemInfo(), this);
+    this._blit();
+'@
+foreach ($required in 'install("subpacks")','"subpacks/godot.zip"','"images/stardust.jpg"','from "./loading_screen"',
+                       'this.ratingImage.src','!this.ratingImage.complete','waitForImage(this.ratingImage)',
+                       'this.ratingImage = null','drawLoadingScreen(this.loadingCtx') {
+    if (!$loader.Contains($required)) { throw "Loader template changed, missing $required" }
+}
 $loader | Set-Content "$bundle\js\loader.js" -Encoding utf8NoBOM
 $pack = [IO.Compression.ZipFile]::OpenRead("$bundle\subpacks\godot.zip")
 try {
@@ -97,8 +134,10 @@ New-Item -ItemType Directory -Force -Path $parent | Out-Null
 if ($parent -eq "$project\build" -and !(Test-Path "$parent\.gdignore")) {
     New-Item -ItemType File -Path "$parent\.gdignore" | Out-Null
 }
-if (Test-Path -LiteralPath "$Output.zip") { throw "Archive already exists: $Output.zip" }
-[IO.Compression.ZipFile]::CreateFromDirectory($bundle, "$Output.zip")
+if (!$NoZip) {
+    if (Test-Path -LiteralPath "$Output.zip") { throw "Archive already exists: $Output.zip" }
+    [IO.Compression.ZipFile]::CreateFromDirectory($bundle, "$Output.zip")
+}
 Copy-Item -LiteralPath $bundle -Destination $Output -Recurse
 Write-Host "Import $Output in WeChat DevTools"
 $work = (Resolve-Path -LiteralPath $work).Path

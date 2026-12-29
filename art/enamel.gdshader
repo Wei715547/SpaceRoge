@@ -6,6 +6,7 @@ render_mode unshaded, cull_back, fog_disabled;
 uniform bool batched = false;
 uniform bool boss_model = false;
 uniform float boss_spin = 0.;
+uniform float furnace : hint_range(0,1) = 0.;
 varying vec2 state;
 varying float electric;
 uniform float flash : hint_range(0,1) = 0.;
@@ -18,6 +19,11 @@ void vertex() {
 	state = batched ? INSTANCE_CUSTOM.xy : vec2(flash,throttle);
 	electric = batched ? INSTANCE_CUSTOM.z : 0.;
 	paint = pow(max(COLOR.rgb,vec3(0.)), vec3(1./2.2));
+	// The beetle monarch's exposed chest crystal pulses after his second lap.
+	if (furnace > 0. && VERTEX.z > .24) {
+		float heat = (1.-smoothstep(.10,.23,length(VERTEX.xy-vec2(0.,-.33)))) * furnace;
+		paint += vec3(1.4,.82,.32) * heat;
+	}
 	// Only the outer gun ring rotates. The crown and face stay upright.
 	if (boss_model && UV.y > .93) {
 		float s = sin(boss_spin);

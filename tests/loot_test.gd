@@ -65,17 +65,17 @@ func _chances() -> void:
 	for level in range(1, 11):
 		run.level = level
 		var upgrade := .20 * pow(.5, level - 1) if level < 10 else 0.0
-		_check(run.loot_chances().distance_to(Vector3(upgrade, .05, .02)) < .0000001,
+		_check(run.loot_chances().distance_to(Vector3(upgrade, .05, .03)) < .0000001,
 				"Conditional odds at level %d" % level)
 	run.level = 1
 	_drop(run, "shield", PI)
 	_drop(run, "points", PI)
 	_drop(run, "nuke", PI)
-	_check(run.loot_chances().is_equal_approx(Vector3(.20, .05, .02)), "Other pickups do not reserve upgrades")
+	_check(run.loot_chances().is_equal_approx(Vector3(.20, .05, .03)), "Other pickups do not reserve upgrades")
 	_drop(run, "upgrade", PI)
 	_drop(run, "upgrade")
 	var reserved := run.loot_chances()
-	_check(reserved.is_equal_approx(Vector3(.05, .05, .02)), "Each unclaimed upgrade halves the next chance")
+	_check(reserved.is_equal_approx(Vector3(.05, .05, .03)), "Each unclaimed upgrade halves the next chance")
 	_step(run)
 	_check(run.level == 2 and run.pellets() == 3 and run.loot_chances().is_equal_approx(reserved),
 			"Claiming a reserved level leaves the next chance unchanged")
@@ -83,7 +83,7 @@ func _chances() -> void:
 	_check(run.loot_chances().x == 0.0, "Effective level ten blocks further upgrade drops")
 	run.level = 10
 	run.bombs = 5
-	_check(run.loot_chances().is_equal_approx(Vector3(0, 0, .02)), "At both limits only shields and points remain")
+	_check(run.loot_chances().is_equal_approx(Vector3(0, 0, .03)), "At both limits only shields and points remain")
 
 
 func _rock_rewards() -> void:

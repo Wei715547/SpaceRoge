@@ -1,5 +1,5 @@
 extends RefCounted
-## The Blender files in art/source are authored in parts. Each exported GLB
+## The files in art/source are authored in parts. Each exported GLB
 ## has one mesh and a single vertex-painted surface. Local +Y forward, +Z up.
 const MODELS := {
 	"ship": preload("res://art/ship.glb"),
@@ -8,11 +8,23 @@ const MODELS := {
 	"spike": preload("res://art/spike.glb"),
 	"elite": preload("res://art/elite.glb"),
 	"boss": preload("res://art/boss.glb"),
+	"beetle_1": preload("res://art/beetle_1.glb"),
+	"beetle_2": preload("res://art/beetle_2.glb"),
+	"beetle_3": preload("res://art/beetle_3.glb"),
+	"tide_1": preload("res://art/tide_1.glb"),
+	"tide_2": preload("res://art/tide_2.glb"),
+	"tide_3": preload("res://art/tide_3.glb"),
 	"gem": preload("res://art/gem.glb"),
 	"points": preload("res://art/points.glb"),
 	"upgrade": preload("res://art/upgrade.glb"),
 	"nuke": preload("res://art/nuke.glb"),
 	"shield": preload("res://art/shield.glb"),
+}
+# Family is fixed when a body spawns. Surviving units keep their old mesh.
+const ENEMIES := {
+	"spike": ["spike", "beetle_1", "tide_1"],
+	"elite": ["elite", "beetle_2", "tide_2"],
+	"boss": ["boss", "beetle_3", "tide_3"],
 }
 const REWARD_COLORS := {
 	"points": Color("fffbf1"), "upgrade": Color("a6ff46"),
@@ -35,7 +47,7 @@ func _init() -> void:
 func mesh_for(kind: String) -> Mesh:
 	return _meshes[kind]
 
-func make(kind: String) -> Node3D:
+func make(kind: String) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.name = kind.capitalize()
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

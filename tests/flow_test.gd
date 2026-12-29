@@ -26,10 +26,11 @@ func _create() -> void:
 	game.set_process(false)
 	game.set_physics_process(false)
 
-func _key(code: Key) -> void:
+func _key(code: Key, echo := false) -> void:
 	var e := InputEventKey.new()
 	e.pressed = true
 	e.keycode = code
+	e.echo = echo
 	game._input(e)
 
 func _mouse(p: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
@@ -204,12 +205,104 @@ func _encounter_flow(run: Sim) -> void:
 			and _count("enemy_bullet") == 0 and _count("gem") >= 24, "Boss defeated by nuke, gems left behind")
 	await _display_frame()
 
+func _stage_shortcuts() -> void:
+	var run: Sim = game.run
+	_events.clear()
+	run.event.connect(func(id: String, _pos: Vector3, _value: int): _events.append(id))
+	_key(KEY_KP_ADD)
+	_check(game.screen == game.Screen.HOME and run.elapsed == 0., "Stage skip ignores the menu")
+	_key(KEY_ENTER)
+	_key(KEY_KP_ADD)
+	_check(game.screen == game.Screen.EQUIP and run.elapsed == 0., "Stage skip ignores equipment")
+	_key(KEY_ENTER)
+	_key(KEY_P)
+	_key(KEY_KP_ADD)
+	_key(KEY_B)
+	_key(KEY_EQUAL)
+	_key(KEY_B)
+	_key(KEY_KP_ADD, true)
+	_check(game.screen == game.Screen.ACTIVE and run.elapsed == 0. and run.bodies.is_empty(),
+			"Pause, shop and key repeats cannot advance the stage")
+
+	run.level = 6
+	run.lives = 2
+	run.bombs = 1
+	run.shields = 2
+	var wallet := run.gems
+	var badge := run._add("drop", -run.frame.z, run.frame.x, 0.)
+	badge.reward = "upgrade"
+	var gem := run._add("gem", run.frame.y, run.frame.x, 0.)
+	# No physics ticks between presses, including skips during the boss portal.
+	for cycle in 3:
+		var rock := run._add("rock", run.frame.z, run.frame.x, 0.)
+		rock.warning = 1.
+		run._mark(rock, run.frame.z, .13, 1.)
+		run._add("enemy_bullet", run.frame.x, run.frame.y, .85)
+		run._add("bullet", run.frame.x, run.frame.y, 3.)
+		_key(KEY_KP_ADD)
+		_check(run.rain_active and run.boss == null and run.bubbles.is_empty()
+				and run.elapsed == cycle * Sim.CYCLE_TIME + Sim.RAIN_START
+				and run.bodies.size() == 3 and _count("shard") == 1 and _first("shard").rain,
+				"Skip clears old threats and shots before rain in cycle %d" % (cycle+1))
+		_key(KEY_KP_ADD)
+		_check(not run.rain_active and run.boss != null and run.boss.family == cycle
+				and run.boss.warning > 0. and run.bodies.size() == 3
+				and run.elapsed == (cycle+1) * Sim.CYCLE_TIME,
+				"Skip replaces the shower with the correct boss portal")
+		_key(KEY_KP_ADD)
+		var next := (cycle + 1) % Sim.BOSS_NAMES.size()
+		_check(run.boss == null and not run.rain_active and _events.count("boss_defeated") == cycle+1
+				and run.bodies.size() == 4 and _count("spike") == 1 and _count("elite") == 1
+				and _first("spike").family == next and _first("elite").family == next,
+				"Boss skip previews the next family immediately, including wraparound")
+	_check(run.gems == wallet and run.bodies.has(gem) and run.bodies.has(badge)
+			and run.level == 6 and run.lives == 2 and run.bombs == 1 and run.shields == 2
+			and run.score == 0 and run.kills == 0, "Skipping preserves gear and loot without paying rewards")
+
+	run.reset(83, wallet)
+	run.elapsed = Sim.RAIN_START - DT
+	run.invulnerable = 30.
+	run.step(Sim.RAIN_TIME + 2., Vector2.ZERO, Vector2.UP, false, false, false)
+	_check(not run.rain_active and _events.has("rain_end"), "A natural shower ends before the shortcut")
+	_key(KEY_EQUAL)
+	_check(run.boss != null and run.boss.family == Sim.ORIGINAL and run.elapsed == Sim.CYCLE_TIME,
+			"Main keyboard advances straight to the boss after a finished shower")
+
+	# A long fight can suppress the next rain and even a later boss. The
+	# preview should still offer the family directly after the defeated boss.
+	run.invulnerable = Sim.CYCLE_TIME + 5.
+	run.step(Sim.CYCLE_TIME + 1., Vector2.ZERO, Vector2.UP, false, false, false)
+	_key(KEY_PLUS)
+	_check(run.boss == null and _first("elite") != null and _first("elite").family == Sim.BEETLE,
+			"Skipping an extended first duel still previews the beetles")
+	_key(KEY_KP_ADD)
+	_check(run.rain_active and run.elapsed == Sim.CYCLE_TIME + Sim.RAIN_START,
+			"The next shower remains available even after an extended duel")
+
+func _gem_shortcut() -> void:
+	var run: Sim = game.run
+	var wallet := run.gems
+	var earned: int = game.earned
+	_key(KEY_KP_MULTIPLY)
+	_key(KEY_KP_MULTIPLY, true)
+	_check(run.gems == wallet + 1000 and game.bank == run.gems and game.earned == earned,
+			"Keypad multiply grants 1000 once per press without changing combat earnings")
+	var saved := ConfigFile.new()
+	_check(saved.load(_profile) == OK and saved.get_value("flight", "gems") == run.gems,
+			"Test gems persist in the temporary wallet")
+	_key(KEY_B)
+	_key(KEY_KP_MULTIPLY)
+	var level := run.level
+	game.action("gun")
+	_check(run.level == level + 1 and run.gems == wallet + 2000 - Sim.GUN_COST and game.bank == run.gems,
+			"Shop accepts another grant and spends it immediately")
+
 func _flow() -> void:
 	_create()
 	var s = game.Screen
 	var run: Sim = game.run
 	run.event.connect(func(id: String, _pos: Vector3, _value: int): _events.append(id))
-	_check(game.screen == s.HOME and game.bank == 212, "New profile")
+	_check(game.screen == s.HOME and game.bank == 0 and run.gems == 0, "New profile starts with zero gems")
 	_check(not game.sound.CUES.has("warning") and game.sound.CUES.has("impact"),
 			"Silent spawn warnings, audible landings")
 	_check(game.sound.CUES.has("ready") and game.sound.CUES.ready[0].get_length() > 0.,
@@ -218,18 +311,22 @@ func _flow() -> void:
 	_check(game.screen == s.GUIDE, "Manual")
 	_key(KEY_ESCAPE)
 	await _click("start", Vector2(960,423))
+	await _click("life", Vector2(880,419))
+	_check(run.lives == 3 and run.gems == 0 and game.bank == 0, "Empty wallet cannot buy a life")
+	await _click("back", Vector2(995,132))
+	# Fund only the purchases exercised by this temporary profile.
+	game.bank = Sim.GUN_COST + Sim.BOMB_COST
+	_key(KEY_ENTER)
 	await _click("gun", Vector2(397,414))
-	_check(run.gems == 132 and run.level == 2, "Preview purchase")
+	_check(run.gems == Sim.BOMB_COST and run.level == 2, "Preview purchase")
 	await _click("back", Vector2(995,132))
 	_key(KEY_ENTER)
-	_check(run.level == 1 and run.gems == 212, "Leaving equipment screen rolls back uncommitted items")
+	_check(run.level == 1 and run.gems == Sim.GUN_COST + Sim.BOMB_COST, "Leaving equipment screen rolls back uncommitted items")
 	# Keep meteor trajectories and bonus rolls deterministic during the timed wave.
 	run.reset(91, game.bank)
-	await _click("life", Vector2(880,419))
-	_check(run.lives == 3 and run.gems == 212, "Unaffordable life")
 	await _click("gun", Vector2(397,414))
 	await _click("launch", Vector2(641,548))
-	_check(game.screen == s.ACTIVE and game.bank == 132, "Commit equipment")
+	_check(game.screen == s.ACTIVE and game.bank == Sim.BOMB_COST, "Commit equipment")
 	_mouse(Vector2(991,360))
 	game._physics_process(DT)
 	_check(run.bodies.size() == 3 and run.heading == Vector2.RIGHT, "A single click shoots towards cursor")
@@ -245,7 +342,7 @@ func _flow() -> void:
 	_check(game.screen == s.PAUSE and run.elapsed == frozen, "In-memory continue")
 	await _click("shop",Vector2(644,342))
 	await _click("bomb",Vector2(642,422))
-	_check(game.bank == 32 and run.bombs == 4, "Mid-game purchase")
+	_check(game.bank == 0 and run.bombs == 4, "Mid-game purchase")
 	await _click("resume",Vector2(637,547))
 	_local_bomb(run)
 	_key(KEY_B)
@@ -260,7 +357,7 @@ func _flow() -> void:
 			and run.dash_left == 0 and _events.count("shoot") == 1, "Dash ignores a leftward shot and finishes at 90 degrees")
 	run._add("gem", run.frame.z, run.frame.x, 0.)
 	game._physics_process(DT)
-	_check(game.bank == 34 and game.earned == 2, "Wallet and run earnings")
+	_check(game.bank == 2 and game.earned == 2, "Wallet and run earnings")
 	await _elite_wave(run)
 	# Losing a life clears far-side hazards, but the player can return for loot.
 	var kept := run._add("drop", -run.frame.z, run.frame.x, 0.)
@@ -277,7 +374,7 @@ func _flow() -> void:
 	_check(game.screen == s.EXPLODING and run.lives == 0, "All lives used")
 	game._process(1.2)
 	var wallet: int = game.bank
-	_check(wallet == 32 + game.earned and wallet == run.gems, "Purchases and pickups balance at game over")
+	_check(wallet == game.earned and wallet == run.gems, "Purchases and pickups balance at game over")
 	_check(game.screen == s.RESULT and game.best == round_score and game.new_record, "Result screen and earned record")
 	await _click("start", Vector2(642,474))
 	_check(game.screen == s.EQUIP and run.lives == 3 and run.level == 1 and run.gems == wallet
@@ -288,6 +385,8 @@ func _flow() -> void:
 	game.free()
 	_create()
 	_check(game.bank == wallet and game.best == round_score and game.muted, "Save and restore")
+	_stage_shortcuts()
+	_gem_shortcut()
 	game.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(_profile))
 	print("Game flow: %d checks, %d failed" % [_checked,_failed])

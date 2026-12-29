@@ -1,5 +1,5 @@
 {
-  "description": "星球守卫战 · 竖屏版",
+  "description": "星辰守卫者 · 竖屏版",
   "setting": {
     "urlCheck": true,
     "es6": true,
@@ -27,7 +27,7 @@
   },
   "compileType": "game",
   "libVersion": "latest",
-  "appid": "wx6d04ebef4b5a1341",
+  "appid": "touristappid",
   "projectname": "SpaceRoge-WeChat",
   "condition": {},
   "packOptions": {
@@ -38,6 +38,5 @@
     "tabIndent": "insertSpaces",
     "tabSize": 2
   },
-  "simulatorPluginLibVersion": {},
-  "isGameTourist": false
+  "simulatorPluginLibVersion": {}
 }

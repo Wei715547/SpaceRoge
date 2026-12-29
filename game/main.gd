@@ -2,6 +2,7 @@ extends Node3D
 
 const Sim := preload("res://game/simulation.gd")
 const Hud := preload("res://ui/hud.gd")
+const PortraitHud := preload("res://ui/portrait_hud.gd")
 const LANDSCAPE_UI := preload("res://ui/LandscapeUI.tscn")
 const PORTRAIT_UI := preload("res://ui/PortraitUI.tscn")
 const Desktop := preload("res://input/desktop.gd")
@@ -9,12 +10,15 @@ const Joystick := preload("res://input/joystick.gd")
 const AutoAim := preload("res://input/auto_aim.gd")
 const Sound := preload("res://sfx/sound.gd")
 const Effects := preload("res://ui/effects.gd")
-const START_GEMS := 212
+const START_GEMS := 0
+const DEBUG_GEMS := 1000
 const WIDE := Vector2i(1280,720)
 const TALL := Vector2i(720,1280)
 enum Screen { HOME, GUIDE, EQUIP, ACTIVE, PAUSE, SHOP, EXPLODING, RESULT }
 
 @export var start_portrait := false
+## 在竖屏战斗中显示加晶石和跳阶段按钮，移动端和微信导出包也会生效。正式发布前取消勾选。
+@export var show_test_buttons := false
 @onready var stage := $Stage
 var save_path := "user://flight.cfg"
 var run := Sim.new()
@@ -56,7 +60,7 @@ func _ready() -> void:
 	fx.stage = stage
 	$Interface.add_child(fx)
 	var win := get_window()
-	win.title = "星球守卫战"
+	win.title = "星辰守卫者"
 	win.min_size = Vector2i(320,320)
 	if win.size.x > win.size.y:
 		_landscape_size = win.size
@@ -125,7 +129,7 @@ func _layout(tall: bool) -> void:
 	_update_cursor()
 	hud.size = Vector2(TALL.x,canvas.y) if tall else canvas
 	hud.position = Vector2((canvas.x-hud.size.x)*.5,0.)
-	stick.layout(canvas.y)
+	stick.reset()
 	fx.size = canvas
 	stage.layout(canvas,tall)
 	hud.queue_redraw()
@@ -209,8 +213,16 @@ func _trade(id: String) -> void:
 		bank = run.gems
 		_persist()
 
+func test_buttons_enabled() -> bool:
+	return show_test_buttons and portrait and screen == Screen.ACTIVE and not run.over
+
+
 func action(id: String) -> void:
 	if id == "" or _closing:
+		return
+	if id == "test_gems" or id == "test_stage":
+		if test_buttons_enabled():
+			_run_test_action(id)
 		return
 	if id == "dash" or id == "nuke":
 		if screen == Screen.ACTIVE:
@@ -256,6 +268,31 @@ func action(id: String) -> void:
 				Screen.PAUSE: _switch(Screen.ACTIVE)
 				Screen.ACTIVE: _switch(Screen.PAUSE)
 
+func _run_test_action(id: String) -> void:
+	if _closing:
+		return
+	if id == "test_gems":
+		# Keep pending equipment purchases separate from the saved wallet.
+		bank += DEBUG_GEMS
+		run.gems += DEBUG_GEMS
+		hud.notice("晶石 +%d" % DEBUG_GEMS)
+		_persist()
+		return
+	if id != "test_stage" or screen != Screen.ACTIVE:
+		return
+	auto_aim.reset()
+	fx.reset()
+	stage.reset()
+	run.debug_next_stage()
+	var cycle := run._cycle_index()
+	var phase := "陨石雨" if run.rain_active else "小怪与精英"
+	if run.boss:
+		phase = run.boss_name
+	else:
+		cycle += 1
+	hud.notice("第 %d 轮 · %s" % [cycle, phase], 1.4)
+
+
 func _input(ev: InputEvent) -> void:
 	# Physical touch and mouse are handled directly. Ignore the duplicate
 	# mouse click generated from the first finger by the engine.
@@ -278,6 +315,9 @@ func _input(ev: InputEvent) -> void:
 			stick.drag(Joystick.MOUSE,pointer)
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.keycode:
+			KEY_KP_ADD, KEY_PLUS, KEY_EQUAL, KEY_KP_MULTIPLY:
+				if OS.has_feature("editor") and not ev.is_command_or_control_pressed() and not ev.alt_pressed:
+					_run_test_action("test_gems" if ev.keycode == KEY_KP_MULTIPLY else "test_stage")
 			KEY_ESCAPE: action("back")
 			KEY_P:
 				if screen in [Screen.PAUSE,Screen.ACTIVE]:
@@ -316,8 +356,9 @@ func _press(id: int) -> void:
 	if not target.is_empty():
 		action(target)
 	elif screen == Screen.ACTIVE:
-		if portrait:
-			stick.press(id,pointer)
+		if hud is PortraitHud:
+			if hud.can_steer(pointer):
+				stick.press(id,pointer)
 		elif id == Joystick.MOUSE:
 			_fire = true
 			_tap = true
@@ -330,7 +371,22 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 		"boss_ready": sound.play("impact",.63)
 		"boss_defeated": sound.play("bomb",.74)
 		"impact": sound.play(id,1.14 if value else 1.,-10. if value else 0.)
-		"barrage": sound.play(id,.82 if value == Sim.BOSS_COUNT else 1.)
+		"barrage":
+			match value:
+				1: sound.play(id,1.36,-8.)
+				2: sound.play(id,1.13,-3.)
+				3: sound.play(id,1.24,-6.)
+				4: sound.play(id,.69,-1.)
+				_: sound.play(id,.82 if value == Sim.BOSS_COUNT else 1.)
+		"ram": sound.play("dash",.60 if value else .8,-2.)
+		"magma_pop": sound.play("bomb",1.4,-7.)
+		"bubble_pop":
+			sound.play("impact",1.36,-5.)
+			stage.ripple(pos, 0., value * .001, run.elapsed)
+		"tide_pop":
+			sound.play("impact",.78 + value * .19,-2.)
+			stage.ripple(pos, Sim.TIDE_EDGES[value+1], Sim.TIDE_EDGES[value], run.elapsed)
+		"exposed": sound.play("ready",.76,-4.)
 		_: sound.play(id)
 	fx.on_event(id, pos, value)
 	if id == "bomb":
@@ -342,7 +398,8 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 			if _save_at <= 0.:
 				_save_at = run.elapsed + 1.8
 		"boss_defeated":
-			hud.notice("击破%s   +%d" % [Sim.BOSS_NAME, value],2.1)
+			if value > 0:
+				hud.notice("击破%s   +%d" % [run.boss_name, value],2.1)
 		"shield_break":
 			hud.notice("护盾破碎   ·   触发核爆", 1.15)
 		"death":

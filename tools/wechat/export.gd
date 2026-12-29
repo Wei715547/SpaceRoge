@@ -13,13 +13,9 @@ func _run() -> void:
 		err = await exporter.export_mini_game("wechat", args[1], "portrait", "Portrait", args[2])
 	if err == OK:
 		var logo := Image.new()
-		err = logo.load_svg_from_string(FileAccess.get_file_as_string("res://ui/logo.svg"), .5)
+		err = logo.load_svg_from_string(FileAccess.get_file_as_string("res://ui/logo.svg"))
 		if err == OK:
 			err = logo.save_png(args[2].path_join("images/logo.png"))
-		var sky := Image.create(4, 4, false, Image.FORMAT_RGB8)
-		sky.fill(Color("0a1032"))
-		if err == OK:
-			err = sky.save_png(args[2].path_join("images/background.png"))
 	if err != OK:
 		push_error(error_string(err))
 	quit(0 if err == OK else 1)

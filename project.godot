@@ -32,10 +32,6 @@ window/size/window_width_override.portrait=405
 window/size/window_height_override.portrait=720
 window/handheld/orientation.portrait=1
 
-[physics]
-
-common/physics_ticks_per_second=60
-
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

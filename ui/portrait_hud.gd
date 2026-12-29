@@ -1,5 +1,8 @@
 extends "res://ui/portrait_menus.gd"
-## Touch controls and HUD use local points in a centered 720-unit column.
+## The HUD is centered in a 720-unit column. Steering spans the entire screen.
+
+const SKILL_BOTTOM := 106.
+const SKILL_HIT_RADIUS := 80.
 
 var _capsule_bottom := 0.
 
@@ -49,32 +52,64 @@ func _notice() -> void:
 	txt(Vector2(360,y),_message,26,MILK)
 
 
+func _header_y() -> float:
+	return maxf(71.+clampf(size.y-1280.,0.,320.)*.33, _capsule_bottom + 38. + 14.)
+
+
+func _info_y() -> float:
+	return _header_y()+clampf(62.+(size.y-1280.)*.08,62.,80.)
+
+
+func can_steer(p: Vector2) -> bool:
+	# Only the initial press is restricted. Reserve the whole skill row, including gaps.
+	var top := _info_y()+48.
+	var bottom := size.y-SKILL_BOTTOM-SKILL_HIT_RADIUS-24.
+	return p.y >= top and p.y < bottom and p.x >= -position.x and p.x < size.x+position.x
+
+
+func _fit_counter(value: String, px: int, available: float) -> int:
+	var width := counter.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
+	return px if width <= available else maxi(1,floori(px*available/width))
+
+
 func _cockpit(run: Sim) -> void:
 	var extra := clampf(size.y-1280.,0.,320.)
-	var y := maxf(71.+extra*.33, _capsule_bottom + 38. + 14.)
-	var info_y := y+minf(80.,62.+extra*.08)
+	var y := _header_y()
+	var info_y := _info_y()
+	if not run.over and game.stick.owner != game.stick.NONE:
+		_pad()
 	box(Rect2(32,y-28,115,56),Color("101740dc"),28,BORD,2)
 	heart(Vector2(64,y),19.)
 	txt(Vector2(111,y-2),str(run.lives),32,MILK,.5,0,counter)
+	var testing: bool = game.test_buttons_enabled()
 	var gems := str(run.gems)
-	var width := maxf(135.,counter.get_string_size(gems,HORIZONTAL_ALIGNMENT_LEFT,-1,30).x+80.)
+	var gem_px := _fit_counter(gems,30,80.) if testing else 30
+	var width := maxf(135.,counter.get_string_size(gems,HORIZONTAL_ALIGNMENT_LEFT,-1,gem_px).x+80.)
 	box(Rect2(158,y-28,width,56),Color("101740dc"),28,BORD,2)
 	gem(Vector2(189,y),19.)
-	txt(Vector2(218,y-2),gems,30,MILK,0.,0,counter)
+	txt(Vector2(218,y-2),gems,gem_px,MILK,0.,0,counter)
+	if testing:
+		_round_button(Vector2(362,y),"test_gems","test_gems",38.)
+		_round_button(Vector2(458,y),"test_stage","test_stage",38.)
+	var score_px := 41
 	if run.shields > 0:
-		reward_icon(Vector2(195.+width,y),"shield",20.)
-		txt(Vector2(222.+width,y-1),str(run.shields),27,SKY,0.,4,counter)
+		var shield := Vector2(195.+width,y)
+		if testing:
+			# Move the shield count next to the clock to keep touch targets fixed.
+			shield = Vector2(446,info_y)
+			score_px = _fit_counter(str(run.score),41,160.)
+		reward_icon(shield,"shield",20.)
+		txt(shield+Vector2(27,-1),str(run.shields),27,SKY,0.,4,counter)
 	_round_button(Vector2(554,y),"shop","shop",38.)
 	_round_button(Vector2(650,y),"pause","pause",38.)
 	volley(Vector2(60,info_y),22.)
 	txt(Vector2(95,info_y),"散弹 Lv.%d"%run.level,27,MILK,0.,4)
 	txt(Vector2(360,info_y-2),_clock(run.elapsed),30,SKY,.5,5,counter)
-	txt(Vector2(683,info_y-4),str(run.score),41,MILK,1.,5,counter)
+	txt(Vector2(683,info_y-4),str(run.score),score_px,MILK,1.,5,counter)
 	if run.over:
 		return
 	_lock(run)
 	_status(run,info_y+minf(76.,61.+extra*.05))
-	_pad()
 	_skills(run)
 
 
@@ -103,7 +138,7 @@ func _status(run: Sim, y: float) -> void:
 		txt(Vector2(289,y),label,25,MILK,0.)
 		txt(Vector2(474,y),"%ds"%ceili(left),28,tint,1.,0,counter)
 	elif run.elapsed < 5.:
-		txt(Vector2(360,y),"拖动摇杆移动，飞船自动开火",25,Color(ICE,minf(1.,5.-run.elapsed)),.5,5)
+		txt(Vector2(360,y),"按住战斗区拖动，飞船自动开火",25,Color(ICE,minf(1.,5.-run.elapsed)),.5,5)
 
 
 func _lock(run: Sim) -> void:
@@ -125,30 +160,31 @@ func _pad() -> void:
 	var pad = game.stick
 	var p: Vector2 = pad.base
 	var v: Vector2 = pad.value
-	var pressed: bool = pad.owner != pad.NONE
-	disc(p,pad.RADIUS,Color("101c4d99"),Color("759af18c"),3.)
-	arc(p,81.,1.,Color("79adff36"),2.)
+	# Stroke the rims separately so their opacity doesn't stack under the entire fill.
+	disc(p,pad.RADIUS,Color("101c4d42"))
+	arc(p,pad.RADIUS,1.,Color("94c2ff75"),3.)
+	arc(p,81.,1.,Color("9bc9ff2b"),2.)
 	for i in 4:
 		var d := Vector2.UP.rotated(i*PI*.5)
 		var c := p+d*92.
-		var color := MINT if d.dot(v) > .55 else Color("bad9ff9f")
+		var color := Color(MINT,.85) if d.dot(v) > .55 else Color("bad9ff85")
 		draw_polyline(PackedVector2Array([c-d.orthogonal()*9.-d*6.,c,c+d.orthogonal()*9.-d*6.]),color,4.,true)
 	if v.length_squared() > .04:
 		var a := v.angle()
-		draw_arc(p,pad.RADIUS-1.,a-.58,a+.58,30,MINT,6.,true)
+		draw_arc(p,pad.RADIUS-1.,a-.58,a+.58,30,Color(MINT,.82),6.,true)
 	var knob: Vector2 = p+v*pad.REACH
-	disc(knob+Vector2(0,5),45.,Color("0b143bcf"))
-	disc(knob,44.,Color("276ba4") if pressed else Color("37508e"),MINT if pressed else Color("99c6ff"),3.)
-	disc(knob,34.,Color("327fc2") if pressed else Color("4b67a9"))
-	draw_arc(knob,36.,PI*1.1,PI*1.72,18,Color("ffffff65"),3.,true)
+	disc(knob,44.,Color("327fc27a"))
+	arc(knob,45.,1.,Color(MINT,.76),3.)
+	draw_arc(knob,36.,PI*1.1,PI*1.72,18,Color("ffffff58"),3.,true)
 
 
 func _skills(run: Sim) -> void:
-	var row := Vector2(360.,size.y-106.)
+	var row := Vector2(360.,size.y-SKILL_BOTTOM)
 	var nuke := row+Vector2.LEFT*140.
 	var dash := row+Vector2.RIGHT*140.
-	_buttons["nuke"] = Rect2(nuke-Vector2(80,80),Vector2(160,160))
-	_buttons["dash"] = Rect2(dash-Vector2(80,80),Vector2(160,160))
+	var radius := Vector2.ONE*SKILL_HIT_RADIUS
+	_buttons["nuke"] = Rect2(nuke-radius,radius*2.)
+	_buttons["dash"] = Rect2(dash-radius,radius*2.)
 	var ready := run.bombs > 0
 	_skill_ring(nuke,Color("261e4bef"),SUN if ready else BORD,1.)
 	bomb(nuke+Vector2(0,-16),26.)

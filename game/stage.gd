@@ -31,6 +31,7 @@ const DECOR := [
 var models := Models.new()
 var ship := models.make("ship")
 var tyrant := models.make("boss")
+var _boss_family := Sim.ORIGINAL
 var portal := MeshInstance3D.new()
 var _event_zoom := 0.
 var shell := MeshInstance3D.new()
@@ -38,6 +39,15 @@ var barrier := MeshInstance3D.new()
 var decor := Node3D.new()
 var craft: Array[Node3D] = []
 var batches := Batches.new()
+
+class Ripple:
+	var pos: Vector3
+	var inner: float
+	var outer: float
+	var start: float
+
+const RIPPLE_TIME := .38
+var _ripples: Array[Ripple] = []
 var _airborne := false
 var _pulse := 1.
 var _motion := Vector2.ZERO
@@ -156,7 +166,16 @@ func detonate(pos: Vector3) -> void:
 	_pulse = 0.
 	shell.material_override.set_shader_parameter("source",pos)
 
+func ripple(pos: Vector3, inner: float, outer: float, now: float) -> void:
+	var wave := Ripple.new()
+	wave.pos = pos
+	wave.inner = inner
+	wave.outer = outer
+	wave.start = now
+	_ripples.append(wave)
+
 func reset() -> void:
+	_ripples.clear()
 	batches.begin()
 	batches.finish()
 	warp.visible = false
@@ -289,6 +308,26 @@ func _play_view(run: Sim, facing: Basis, battle: bool, dt: float) -> void:
 	if not battle:
 		return
 	batches.begin()
+	for mark in run.bubbles:
+		var progress := clampf(1. - mark.left / mark.total, 0., 1.)
+		# Only the next band lights up. Derive its lead time from the cast,
+		# not the queen's current HP (which may have changed since locking).
+		var lead := .60
+		if mark.tide_layer == 0:
+			lead = Sim.TIDE_FIRST
+		elif mark.tide_layer > 0:
+			lead = (mark.total - Sim.TIDE_FIRST) / mark.tide_layer
+		var heat := 0.
+		if mark.left <= lead + .000001:
+			heat = .16 + .64 * clampf(1. - mark.left / lead, 0., 1.)
+		batches.put_tide(facing, R, mark.pos, mark.inner_radius, mark.radius, progress, heat)
+	for i in range(_ripples.size() - 1, -1, -1):
+		var wave := _ripples[i]
+		var t := (run.elapsed - wave.start) / RIPPLE_TIME
+		if t >= 1.:
+			_ripples.remove_at(i)
+		else:
+			batches.put_tide(facing, R, wave.pos, wave.inner, wave.outer, t, 1.)
 	for b in run.bodies:
 		if b.kind == "bullet" or b.kind == "enemy_bullet":
 			batches.put_round(b,facing,R,cam.position)
@@ -297,6 +336,10 @@ func _play_view(run: Sim, facing: Basis, battle: bool, dt: float) -> void:
 	batches.finish()
 
 func _pose_boss(b: Sim.Body, facing: Basis) -> void:
+	if _boss_family != b.family:
+		_boss_family = b.family
+		tyrant.mesh = models.mesh_for(Models.ENEMIES.boss[b.family])
+		tyrant.material_override.set_shader_parameter("boss_model", b.family == Sim.ORIGINAL)
 	var n := facing*b.pos
 	var at := n*R
 	var eye := (cam.position-at).normalized()
@@ -312,15 +355,34 @@ func _pose_boss(b: Sim.Body, facing: Basis) -> void:
 	tyrant.visible = emerge > .001
 	if not tyrant.visible:
 		return
-	var charge := 1.-b.windup/Sim.BOSS_WINDUP if b.windup > 0. else 0.
+	var duration := Sim.BOSS_WINDUP if b.family == Sim.ORIGINAL else b.windup_total
+	var charge := 1.-b.windup/duration if b.windup > 0. and duration > 0. else 0.
 	var size := emerge*1.11 - .11*smoothstep(.86,1.,phase)
 	tyrant.position = at + eye*(.036*sin(b.age*3.2) - .18*(1.-emerge))
 	var look := (eye-.24*Vector3(n.x,n.y,0.)).normalized()
 	var turn := Basis.looking_at(look,Vector3.UP,true)
 	turn *= Basis(Vector3.RIGHT, -.12+.06*cos(b.age*2.))
 	turn *= Basis(Vector3.BACK, .066*sin(b.age*1.7) - 1.6*(1.-emerge))
+	var furnace := 0.
+	if b.family == Sim.BEETLE:
+		if b.action == "ram":
+			turn *= _ram_tilt(b, facing*b.dir, charge)
+			if b.ram_left > 0. and b.windup <= 0.:
+				charge = 1.
+		elif b.action == "exposed":
+			furnace = .72 + .28*cos(b.age*17.)
+			turn *= Basis(Vector3.RIGHT, .21)
+	elif b.family == Sim.TIDE:
+		var breath := .035*sin(b.age*4.) + .08*charge
+		turn = turn * Basis.from_scale(Vector3(1.+breath, 1.-.5*breath, 1.))
 	tyrant.basis = turn.scaled(Vector3.ONE*radius*size)
+	tyrant.material_override.set_shader_parameter("furnace", furnace)
 	models.animate(tyrant,"boss",b.age,b.flash*.32,charge)
+
+static func _ram_tilt(b: Sim.Body, dir: Vector3, charge: float) -> Basis:
+	# Pitch toward the locked heading without turning the whole face edge-on.
+	var lean := -.35*charge if b.windup > 0. else .52
+	return Basis(Vector3.BACK, -dir.x*lean) * Basis(Vector3.RIGHT, dir.y*lean)
 
 static func rain_fall(left: float) -> float:
 	# The 3D rock and the tip of its streak must coincide while the planet turns.
@@ -338,6 +400,23 @@ func _pose(b: Sim.Body, facing: Basis) -> void:
 	var turn := Basis(dir.cross(n), dir, n)
 	var charge := 0.
 	match b.kind:
+		"spike", "elite" when b.family != Sim.ORIGINAL:
+			var beat := b.age*4.2 + b.uid*1.37
+			turn = Basis.looking_at(cam.position-pos, Vector3.UP, true)
+			turn *= Basis(Vector3.BACK, .12*sin(beat))
+			if b.windup > 0. and b.windup_total > 0.:
+				charge = 1.-b.windup/b.windup_total
+			if b.family == Sim.TIDE:
+				var breath := .07*cos(beat) + .12*charge
+				turn *= Basis.from_scale(Vector3(1.+breath, 1.-.55*breath, 1.))
+				pos += n*.048*sin(beat)
+			elif b.action == "ram":
+				turn *= _ram_tilt(b,dir,charge)
+				if b.ram_left > 0. and b.windup <= 0.:
+					charge = 1.
+			else:
+				turn *= Basis(Vector3.RIGHT, -.13+.09*cos(beat))
+				radius *= 1.+.08*charge
 		"drop":
 			var beat := b.age*3.35 + b.uid*1.48
 			pos += n*.055*sin(beat)

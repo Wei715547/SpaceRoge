@@ -142,6 +142,16 @@ func medal(p: Vector2, r: float) -> void:
 
 func icon(p: Vector2, kind: String, r: float, c: Color) -> void:
 	match kind:
+		"test_gems":
+			gem(p-Vector2(.16,.15)*r,r*.84)
+			var plus := p+Vector2(.54,.49)*r
+			for axis in [Vector2.RIGHT,Vector2.UP]:
+				ln(plus-axis*r*.44,plus+axis*r*.44,INK,r*.45)
+			for axis in [Vector2.RIGHT,Vector2.UP]:
+				ln(plus-axis*r*.42,plus+axis*r*.42,c,r*.25)
+		"test_stage":
+			for x in [-.93,-.05]:
+				poly(p+Vector2.RIGHT*x*r,r,[0,-.74,.95,0,0,.74],SUN,SUN,r*.08)
 		"play":
 			poly(p,r,[-.48,-.8,.82,0,-.48,.8],c,c,r*.17)
 		"pause":

@@ -4,9 +4,9 @@ extends RefCounted
 
 signal event(id: String, pos: Vector3, value: int)
 
-const GUN_COST := 80
-const BOMB_COST := 100
-const LIFE_COST := 300
+const GUN_COST := 500
+const BOMB_COST := 300
+const LIFE_COST := 700
 const MAX_LEVEL := 10
 # Each column is a weapon level, starting at 1. Level 7 adds only a pellet.
 const PELLETS_BY_LEVEL :=     [2, 3, 4, 5, 6, 6, 7, 7, 7, 7]
@@ -46,13 +46,40 @@ const BOSS_SHOT_SPEED := .74
 const BOSS_HP := 2400
 const BOSS_NAME := "星环暴君"
 const BOSS_REWARD := 20000
+# A cycle closes with its own boss. Survivors keep the family assigned at spawn.
+const ORIGINAL := 0
+const BEETLE := 1
+const TIDE := 2
+const BOSS_NAMES := [BOSS_NAME, "熔炉甲皇", "幽潮女王"]
+const MAGMA_COUNT := 5
+const MAGMA_WINDUP := .45
+const MAGMA_COOLDOWN := .40
+const MAGMA_LIFE := 4.
+const MAGMA_FLASH := .65
+const MAGMA_BLAST := .215
+const MAGMA_TURN := .64
+const EMBER_RANGE := PI * .5
+const RAM_TRIGGER := .55
+const ELITE_RAM_ARC := 1.04
+const ELITE_RAM_TIME := .53
+const BOSS_RAM_ARC := 1.20
+const BOSS_RAM_TIME := .50
+# Each 120-degree sector takes eight volleys. Repeat it three times at the same speed.
+const SPIRAL_WAVES := 24
+const SPIRAL_STEP := deg_to_rad(15.)
+const SPIRAL_INTERVAL := .28
+# Shared edges, outside in. The last band is a disk.
+const TIDE_EDGES := [.90, .68, .46, .24, 0.]
+const TIDE_FIRST := .90
+const TIDE_INTERVAL := .50
+const TIDE_FAST_INTERVAL := .40
 const MAX_THREATS := 38
 const MAX_POOL := 256
 const GEM_LIFETIME := 45.0
 const GLOW_CHANCE := .10
 const UPGRADE_CHANCE := .20
 const NUKE_CHANCE := .05
-const SHIELD_CHANCE := .02
+const SHIELD_CHANCE := .03
 const NUKE_DROP_LIMIT := 5
 const POINTS_BONUS := 500
 const RADII := {"rock": .102, "shard": .052, "spike": .077, "gem": .031, "bullet": .013,
@@ -60,10 +87,32 @@ const RADII := {"rock": .102, "shard": .052, "spike": .077, "gem": .031, "bullet
 const REWARDS := {"rock": 100, "shard": 20, "spike": 150, "elite": 1000}
 
 
+# A bubble isn't a target or a projectile. Its center stays fixed on the globe.
+class Bubble:
+	var pos: Vector3
+	var radius: float
+	var left: float
+	var total: float
+	var owner_uid: int
+	var inner_radius := 0.
+	var tide_layer := -1
+
+
 class Body:
 	var uid: int
 	var slot: int
 	var kind: String
+	var family := ORIGINAL
+	var action := ""
+	var windup_total := 0.
+	var sequence := 0
+	var ram_left := 0.
+	var ram_lockout := 0.
+	var shot := ""
+	var travel_limit := SHOT_RANGE
+	var path_origin := Vector3.ZERO
+	var path_dir := Vector3.ZERO
+	var weave_side := 0.
 	var pos: Vector3
 	var dir: Vector3
 	var previous: Vector3
@@ -105,6 +154,8 @@ var invulnerable := 0.0
 var charge := 1.0
 var over := false
 var boss: Body
+var boss_name := BOSS_NAME
+var bubbles: Array[Bubble] = []
 var boss_max_hp := 0
 var rain_active := false
 var bodies: Array[Body] = []
@@ -113,6 +164,7 @@ var _next_rain := 0.
 var _rain_cycle := -1
 var _boss_cycle := 0
 var _boss_volley := 0
+var _half_damage := 0
 var _passing_boss := false
 var _rng := RandomNumberGenerator.new()
 # Rolling a reward must not reroll the trajectory or number of fragments.
@@ -149,6 +201,8 @@ func reset(seed_value: int, gems_at_start: int) -> void:
 	over = false
 	boss = null
 	boss_max_hp = 0
+	boss_name = BOSS_NAME
+	bubbles.clear()
 	rain_active = false
 	_next_rain = 0.
 	_rain_cycle = -1
@@ -267,9 +321,13 @@ func _tick(dt: float, move: Vector2, aim: Vector2, firing: bool, dash: bool, bom
 	else:
 		_fire_left = maxf(0.0, _fire_left)
 
+	for bubble in bubbles:
+		bubble.left -= dt
 	_schedule(dt, heading if dashing else move)
 	_advance(dt)
 	_resolve_hits(previous, dashing)
+	if not bubbles.is_empty():
+		_resolve_bubbles(previous, dashing)
 
 
 static func dash_arc(seconds: float) -> float:
@@ -290,6 +348,17 @@ func _add(kind: String, pos: Vector3, dir: Vector3, speed: float) -> Body:
 	b.uid = _next_uid
 	b.slot = bodies.size()
 	b.kind = kind
+	b.family = ORIGINAL
+	b.action = ""
+	b.windup_total = 0.
+	b.sequence = 0
+	b.ram_left = 0.
+	b.ram_lockout = 0.
+	b.shot = ""
+	b.travel_limit = SHOT_RANGE
+	b.path_origin = Vector3.ZERO
+	b.path_dir = Vector3.ZERO
+	b.weave_side = 0.
 	b.pos = pos
 	b.previous = pos
 	b.dir = dir
@@ -357,6 +426,48 @@ func _spawn_hp(base_hp: int, cycle_index: int) -> int:
 func _speed_progress() -> float:
 	var start := RAIN_START + RAIN_TIME
 	return clampf((cycle_time() - start) / (CYCLE_TIME - start), 0., 1.)
+
+
+# Used by the editor shortcut. Enter the scheduled event directly instead of
+# simulating several minutes of damage, movement and pickups in one frame.
+func debug_next_stage() -> void:
+	if over:
+		return
+	_clear_field(false)
+	_hazards.clear()
+	_shots.clear()
+	_enemy_shots.clear()
+	if boss:
+		# The global clock keeps ticking during the fight. Even if a long
+		# duel skipped events, preview the cycle this boss actually unlocks.
+		_boss_cycle = roundi((elapsed - boss.age) / CYCLE_TIME)
+		var start := _boss_cycle * CYCLE_TIME
+		if elapsed >= start + RAIN_START:
+			elapsed = start
+		_rain_cycle = _boss_cycle - 1
+		var defeated := boss
+		defeated.hp = 0
+		_retire(defeated)
+		boss = null
+		boss_max_hp = 0
+		_passing_boss = false
+		# Play the defeat effect without granting score, kills or gems.
+		event.emit("boss_defeated", defeated.pos, 0)
+		var pressure := cycle_time() / CYCLE_TIME
+		# The diagonal leaves room for both landing markers on portrait screens.
+		var axis := frame.y.rotated(frame.z, .52)
+		_spawn_patrol("spike", frame.z.rotated(axis, .76), pressure, 0., 0)
+		_spawn_patrol("elite", frame.z.rotated(axis, -.84), pressure, 0., 0)
+		_next_drop = 2.5
+		_next_elite = maxf(ELITE_START, cycle_time() + 8.)
+	else:
+		var cycle := _cycle_index()
+		if cycle_time() < RAIN_START and _rain_cycle != cycle:
+			elapsed = cycle * CYCLE_TIME + RAIN_START
+		else:
+			elapsed = (cycle + 1) * CYCLE_TIME
+		_schedule(0.)
+	_recycle()
 
 
 func _schedule(dt: float, move := Vector2.ZERO) -> void:
@@ -453,28 +564,42 @@ func _normal_wave(dt: float, t: float) -> void:
 		var pos := (frame.z * cos(arc) + toward * sin(arc)).normalized()
 		if elite_wave and existing_elite and existing_elite.pos.dot(pos) > cos(.43):
 			pos = (frame.z * cos(arc) - toward * sin(arc)).normalized()
-		var aim := frame.z.slide(pos).normalized()
-		var b: Body
-		var base_hp: int
+		var kind := "rock"
 		if elite_wave:
-			b = _add("elite", pos, aim, lerpf(.26, .36, acceleration))
-			base_hp = 12 + int(pressure * 24)
-			b.cooldown = .35
+			kind = "elite"
 		elif t >= 18 and (_drops % 4 == 0 or _rng.randf() < pressure * .23):
-			b = _add("spike", pos, aim, lerpf(.34, .525, acceleration))
-			base_hp = 3 + int(pressure * 10)
-		else:
-			if _drops > 0:
-				aim = aim.rotated(pos, _rng.randf_range(-.62, .62))
-			b = _add("rock", pos, aim, _rng.randf_range(.16, .235) + acceleration * .07)
-			base_hp = 5 + int(pressure * 13)
-			b.glowing = _loot_rng.randf() < GLOW_CHANCE
-		b.hp = _spawn_hp(base_hp, _cycle_index())
-		b.warning = WARNING_TIME
-		event.emit("warning", pos, 0)
+			kind = "spike"
+		_spawn_patrol(kind, pos, pressure, acceleration, i)
 		angle += .56 if elite_wave else _rng.randf_range(1.75, 3.94)
-		_drops += 1
 	_next_drop = _rng.randf_range(.87, 1.13) * lerpf(1.93, .58, sqrt(pressure))
+
+
+func _spawn_patrol(kind: String, pos: Vector3, pressure: float, acceleration: float, index: int) -> void:
+	var aim := frame.z.slide(pos).normalized()
+	var b: Body
+	var base_hp: int
+	if kind == "elite":
+		b = _add(kind, pos, aim, lerpf(.26, .36, acceleration))
+		base_hp = 12 + int(pressure * 24)
+		b.cooldown = .35
+	elif kind == "spike":
+		b = _add(kind, pos, aim, lerpf(.34, .525, acceleration))
+		base_hp = 3 + int(pressure * 10)
+	else:
+		if _drops > 0:
+			aim = aim.rotated(pos, _rng.randf_range(-.62, .62))
+		b = _add(kind, pos, aim, _rng.randf_range(.16, .235) + acceleration * .07)
+		base_hp = 5 + int(pressure * 13)
+		b.glowing = _loot_rng.randf() < GLOW_CHANCE
+	if kind == "elite" or kind == "spike":
+		b.family = _cycle_index() % BOSS_NAMES.size()
+		if b.family != ORIGINAL:
+			# Separate the opening attacks of a paired elite wave.
+			b.cooldown = .35 + index * 1.05 if kind == "elite" else .32
+	b.hp = _spawn_hp(base_hp, _cycle_index())
+	b.warning = WARNING_TIME
+	event.emit("warning", pos, 0)
+	_drops += 1
 
 
 func _advance(dt: float) -> void:
@@ -495,9 +620,7 @@ func _advance(dt: float) -> void:
 			event.emit("boss_ready" if b == boss else "impact", b.pos, int(b.rain))
 		match b.kind:
 			"bullet", "enemy_bullet":
-				var arc := minf(b.speed * dt, SHOT_RANGE - b.distance)
-				b.distance += arc
-				b.travel(arc)
+				_advance_shot(b, dt)
 				if b.kind == "bullet":
 					_shots.append(b)
 				else:
@@ -510,23 +633,34 @@ func _advance(dt: float) -> void:
 				if _collect(b, dt):
 					_retire(b)
 			"elite":
-				_advance_elite(b, dt)
+				if b.family == ORIGINAL:
+					_advance_elite(b, dt)
+				else:
+					_advance_variant(b, dt)
 				if partner and b.pos.dot(partner.pos) > cos(.27):
 					# Keep the two bodies apart without moving a telegraphed firing point.
-					if b.windup <= 0.0:
+					if b.windup <= 0.0 and b.action != "ram":
 						_separate(b, partner)
-					elif partner.windup <= 0.0:
+					elif partner.windup <= 0.0 and partner.action != "ram":
 						_separate(partner, b)
 				partner = b
 				_hazards.append(b)
 			"boss":
-				_advance_boss(b, dt)
+				if b.family == ORIGINAL:
+					_advance_boss(b, dt)
+				else:
+					_advance_variant(b, dt)
 				_hazards.append(b)
-			_:
-				if b.kind == "spike":
+			"spike":
+				if b.family == ORIGINAL:
 					if absf(frame.z.dot(b.pos)) < .999999:
 						b.dir = frame.z.slide(b.pos).normalized()
-				elif b.age > 24 and b.pos.dot(frame.z) < 0:
+					b.travel(b.speed * dt)
+				else:
+					_advance_variant(b, dt)
+				_hazards.append(b)
+			_:
+				if b.age > 24 and b.pos.dot(frame.z) < 0:
 					# Retire old drifting debris only on the far side.
 					_retire(b)
 					continue
@@ -553,6 +687,9 @@ func _begin_boss() -> void:
 	var toward := (-frame.x + frame.y*.43).normalized()
 	var pos := (frame.z*cos(.76) + toward*sin(.76)).normalized()
 	boss = _add("boss", pos, frame.z.slide(pos).normalized(), .32)
+	boss.family = posmod(_boss_cycle - 1, BOSS_NAMES.size())
+	boss_name = BOSS_NAMES[boss.family]
+	_half_damage = 0
 	boss.hp = boss_max_hp
 	boss.warning = BOSS_INTRO
 	boss.cooldown = .54
@@ -618,6 +755,239 @@ func _advance_elite(b: Body, dt: float) -> void:
 		b.travel(b.speed * dt)
 	elif alignment > cos(.52):
 		b.travel(-b.speed * dt)
+
+
+# New patrols share loot, collision, spawn limits and auto-aim with the original
+# ranks. Only their attack schedules and projectile paths differ.
+func _face_pilot(b: Body) -> void:
+	var toward := frame.z.slide(b.pos)
+	if toward.length_squared() > .000001:
+		b.dir = toward.normalized()
+	elif b.dir.is_zero_approx():
+		b.dir = frame.x.slide(b.pos).normalized()
+
+
+func _arm(b: Body, action: String, seconds: float) -> void:
+	b.action = action
+	b.windup = seconds
+	b.windup_total = seconds
+	if b.kind != "spike":
+		event.emit("charge", b.pos, 0)
+
+
+func _advance_variant(b: Body, dt: float) -> void:
+	b.ram_lockout = maxf(0., b.ram_lockout - dt)
+	if b.windup > 0.:
+		b.windup = maxf(0., b.windup - dt)
+		if b.windup <= .000001:
+			b.windup = 0.
+			_release_attack(b)
+		return
+	if b.action == "ram":
+		_advance_ram(b, dt)
+		return
+	b.cooldown = maxf(0., b.cooldown - dt)
+	if b.action == "exposed" or b.action == "rest":
+		if b.cooldown > .000001:
+			return
+		b.action = ""
+	_face_pilot(b)
+	var distance := b.pos.angle_to(frame.z)
+	var elite := b.kind == "elite"
+	var close_ram := elite and b.family == BEETLE and b.ram_lockout <= 0. and distance <= RAM_TRIGGER
+	var double_ram := b == boss and b.family == BEETLE and b.sequence == MAGMA_COUNT and b.cooldown <= .000001
+	if close_ram or double_ram:
+		b.ram_left = BOSS_RAM_ARC if double_ram else ELITE_RAM_ARC
+		_arm(b, "ram", .80 if double_ram else .72)
+		return
+	if b.cooldown <= .000001 and distance <= 1.3:
+		if b.family == BEETLE:
+			if b == boss:
+				_arm(b, "magma", MAGMA_WINDUP)
+			elif elite:
+				_arm(b, "weave", .65)
+			else:
+				_arm(b, "ember", .42)
+		elif b == boss:
+			if b.sequence == SPIRAL_WAVES:
+				_tidal_rings(b)
+			else:
+				_arm(b, "spiral", .72)
+		elif elite:
+			_mark(b, frame.z, .16, 1.1)
+			_arm(b, "lantern", .65)
+		else:
+			_mark(b, frame.z, .13, 1.2)
+			_arm(b, "bubble", 1.2)
+		return
+	# Ranged units prefer a stand-off distance. The beetle minion never rams.
+	var far := .94 if b == boss else .83
+	if distance > far:
+		b.travel(b.speed * dt)
+	elif distance < .53:
+		b.travel(-b.speed * dt)
+	elif b == boss:
+		b.dir = b.pos.cross(b.dir).normalized()
+		b.travel(.115 * dt)
+
+
+func _release_attack(b: Body) -> void:
+	match b.action:
+		"ember":
+			_emit_round(b, b.dir, "ember", .9, EMBER_RANGE, .022)
+			event.emit("barrage", b.pos, 1)
+			b.cooldown = 2.45
+		"weave":
+			for side in [-1., 1.]:
+				var round_body := _emit_round(b, b.dir, "weave", .88, PI, .024)
+				round_body.path_origin = b.pos
+				round_body.path_dir = b.dir
+				round_body.weave_side = side
+				round_body.pos = _weave_point(round_body)
+				round_body.previous = round_body.pos
+			event.emit("barrage", b.pos, 2)
+			b.cooldown = 1.92
+		"magma":
+			_emit_round(b, b.dir, "magma", .69, INF, .054)
+			event.emit("barrage", b.pos, 4)
+			b.sequence += 1
+			b.cooldown = MAGMA_COOLDOWN
+		"ram":
+			event.emit("ram", b.pos, int(b == boss))
+			return
+		"spiral":
+			for i in 3:
+				var tangent := b.dir.rotated(b.pos, TAU * i / 3.)
+				_emit_round(b, tangent, "spiral", .94, PI, .025)
+			event.emit("barrage", b.pos, 3)
+			b.sequence += 1
+			if b.sequence < SPIRAL_WAVES:
+				# Keep a fixed rotation axis for the entire series, even when
+				# the pilot crosses behind the queen.
+				b.dir = b.dir.rotated(b.pos, SPIRAL_STEP).normalized()
+				b.windup = SPIRAL_INTERVAL
+				b.windup_total = SPIRAL_INTERVAL
+				return
+			b.cooldown = 1.18
+		"lantern":
+			# The second lamp samples a new position. Neither mark follows.
+			_mark(b, frame.z, .16, 1.1)
+			b.cooldown = 2.65
+		"bubble":
+			b.cooldown = 2.25
+		"tide":
+			b.sequence = 0
+			b.cooldown = 1.16
+	b.action = ""
+
+
+func _advance_ram(b: Body, dt: float) -> void:
+	var speed := BOSS_RAM_ARC / BOSS_RAM_TIME if b == boss else ELITE_RAM_ARC / ELITE_RAM_TIME
+	var arc := minf(b.ram_left, speed * dt)
+	b.travel(arc)
+	b.ram_left = maxf(0., b.ram_left - arc)
+	if b.ram_left > .000001:
+		return
+	b.ram_left = 0.
+	if b != boss:
+		b.action = "rest"
+		b.cooldown = .76
+		b.ram_lockout = 3.4
+	elif b.sequence == MAGMA_COUNT:
+		# Turn at the first impact point. Lock the new tangent before telegraphing.
+		b.sequence += 1
+		_face_pilot(b)
+		b.ram_left = BOSS_RAM_ARC
+		_arm(b, "ram", .60)
+	else:
+		b.sequence = 0
+		b.action = "exposed"
+		b.cooldown = 1.5
+		event.emit("exposed", b.pos, 0)
+
+
+func _emit_round(source: Body, direction: Vector3, style: String, speed: float, limit: float, radius: float) -> Body:
+	var shot := _add("enemy_bullet", source.pos, direction, speed)
+	shot.shot = style
+	shot.family = source.family
+	shot.travel_limit = limit
+	shot.radius = radius
+	_enemy_shots.append(shot)
+	return shot
+
+
+func _weave_point(b: Body) -> Vector3:
+	# Opposite signed latitude around one great circle. Five crossings over
+	# half a revolution, with each orb ending at its own antipode.
+	var center := b.path_origin * cos(b.distance) + b.path_dir * sin(b.distance)
+	var latitude := b.weave_side * .103 * cos(5. * b.distance)
+	return (center * cos(latitude) + b.path_origin.cross(b.path_dir) * sin(latitude)).normalized()
+
+
+func _advance_shot(b: Body, dt: float) -> void:
+	var arc := minf(b.speed * dt, b.travel_limit - b.distance)
+	b.distance += arc
+	if b.shot == "weave":
+		b.pos = _weave_point(b)
+		b.dir = (b.pos - b.previous).slide(b.pos).normalized()
+		return
+	if b.shot == "magma":
+		if b.age <= MAGMA_LIFE - MAGMA_FLASH:
+			var toward := frame.z.slide(b.pos)
+			if toward.length_squared() > .000001:
+				var turn := b.dir.signed_angle_to(toward.normalized(), b.pos)
+				b.dir = b.dir.rotated(b.pos, clampf(turn, -MAGMA_TURN * dt, MAGMA_TURN * dt))
+		else:
+			# Slow down in the final flash so the blast circle is legible.
+			arc *= .28
+	b.travel(arc)
+
+
+func _mark(owner: Body, center: Vector3, radius: float, delay: float, layer := -1) -> void:
+	var bubble := Bubble.new()
+	bubble.pos = center
+	bubble.owner_uid = owner.uid
+	bubble.radius = radius
+	bubble.tide_layer = layer
+	if layer >= 0:
+		bubble.inner_radius = TIDE_EDGES[layer + 1]
+	bubble.total = delay
+	bubble.left = delay
+	bubbles.append(bubble)
+
+
+func _tidal_rings(b: Body) -> void:
+	# Lock the center and tempo once. Moving or crossing half HP during the
+	# cast must not shift any of the marked bands.
+	var center := frame.z
+	var interval := TIDE_FAST_INTERVAL if b.hp * 2 <= boss_max_hp else TIDE_INTERVAL
+	var layers := TIDE_EDGES.size() - 1
+	for i in layers:
+		_mark(b, center, TIDE_EDGES[i], TIDE_FIRST + i * interval, i)
+	_arm(b, "tide", TIDE_FIRST + (layers - 1) * interval)
+
+
+func _resolve_bubbles(previous: Vector3, dashing: bool) -> void:
+	var hit := false
+	for i in range(bubbles.size() - 1, -1, -1):
+		var bubble := bubbles[i]
+		# A dash can extinguish a central pearl, but cannot erase a whole annulus.
+		if dashing and bubble.inner_radius == 0. and minf(previous.angle_to(bubble.pos), frame.z.angle_to(bubble.pos)) <= PLAYER_RADIUS + .03:
+			bubbles.remove_at(i)
+			continue
+		if bubble.left > .000001:
+			continue
+		bubbles.remove_at(i)
+		if bubble.tide_layer >= 0:
+			event.emit("tide_pop", bubble.pos, bubble.tide_layer)
+		else:
+			event.emit("bubble_pop", bubble.pos, roundi(bubble.radius * 1000.))
+		var distance := frame.z.angle_to(bubble.pos)
+		if distance + PLAYER_RADIUS >= bubble.inner_radius and distance - PLAYER_RADIUS <= bubble.radius:
+			hit = true
+	# Overlapping bubbles in one wave cost at most one shield or life.
+	if hit and not dashing and invulnerable <= 0.:
+		_take_hit()
 
 
 # Conditional chances per glowing rock. An unclaimed upgrade reserves one
@@ -702,7 +1072,13 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 		for b in _hazards:
 			if b.hp <= 0 or not _touches(bullet.previous, bullet.pos, bullet.radius, b):
 				continue
-			b.hp -= bullet.hp
+			var damage_dealt := bullet.hp
+			if b == boss and b.action == "exposed":
+				# Carry a half point across odd-damage pellets.
+				_half_damage += damage_dealt
+				damage_dealt += _half_damage >> 1
+				_half_damage &= 1
+			b.hp -= damage_dealt
 			if b.hp <= 0:
 				_break(b, true)
 			else:
@@ -713,13 +1089,20 @@ func _resolve_hits(previous: Vector3, dashing: bool) -> void:
 		if spent or bullet.distance >= SHOT_RANGE - .000001:
 			_retire(bullet)
 	for bullet in _enemy_shots:
-		if _touches(previous, frame.z, PLAYER_RADIUS, bullet):
-			if not dashing and invulnerable <= 0:
-				_take_hit()
-				return
+		var contact := _touches(previous, frame.z, PLAYER_RADIUS, bullet)
+		if contact and dashing:
+			# A dash extinguishes even a fireball on its final tick.
 			_retire(bullet)
-		elif bullet.distance >= SHOT_RANGE - .000001:
+			continue
+		var burst := bullet.shot == "magma" and (contact or bullet.age >= MAGMA_LIFE - .000001)
+		if burst:
+			event.emit("magma_pop", bullet.pos, roundi(MAGMA_BLAST * 1000.))
+			contact = contact or frame.z.dot(bullet.pos) >= cos(PLAYER_RADIUS + MAGMA_BLAST)
+		if contact or burst or bullet.distance >= bullet.travel_limit - .000001:
 			_retire(bullet)
+		if contact and not dashing and invulnerable <= 0.:
+			_take_hit()
+			return
 	for b in _hazards:
 		if b.hp <= 0:
 			continue
@@ -765,6 +1148,10 @@ func _take_hit() -> void:
 
 
 func _break(b: Body, split: bool) -> void:
+	if b.family == TIDE:
+		for i in range(bubbles.size() - 1, -1, -1):
+			if bubbles[i].owner_uid == b.uid:
+				bubbles.remove_at(i)
 	b.hp = 0
 	_retire(b)
 	kills += 1
@@ -796,6 +1183,7 @@ func _finish_boss(b: Body) -> void:
 	# This can run inside the pellet hit loop. Only remove hostile shots,
 	# and invalidate the pending collision list before it can deal damage.
 	boss = null
+	bubbles.clear()
 	_enemy_shots.clear()
 	for i in range(bodies.size()-1,-1,-1):
 		if bodies[i].kind == "enemy_bullet":
@@ -811,6 +1199,9 @@ func _finish_boss(b: Body) -> void:
 
 
 func _clear_field(bomb: bool) -> void:
+	for i in range(bubbles.size() - 1, -1, -1):
+		if not bomb or frame.z.dot(bubbles[i].pos) >= cos(BOMB_RADIUS) - .000001:
+			bubbles.remove_at(i)
 	for i in range(bodies.size() - 1, -1, -1):
 		var b := bodies[i]
 		if b.kind == "gem" or b.kind == "drop" or b == boss:

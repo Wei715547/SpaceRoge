@@ -10,24 +10,18 @@ var base := Vector2.ZERO
 var value := Vector2.ZERO
 
 
-func layout(height: float) -> void:
-	# Keep the pad between the orbit and the bottom row, within thumb reach on long phones.
-	var bottom := clampf(height*.5-360.,280.,436.)
-	base = Vector2(360.,height-bottom)
-	reset()
-
-
 func reset() -> void:
 	owner = NONE
+	base = Vector2.ZERO
 	value = Vector2.ZERO
 
 
 func press(id: int, p: Vector2) -> void:
-	# Allow a little slack on either side of the ring. Once captured, dragging is unrestricted.
-	if owner != NONE or p.distance_to(base) > RADIUS+16.:
+	if owner != NONE:
 		return
 	owner = id
-	drag(id,p)
+	base = p
+	value = Vector2.ZERO
 
 
 func drag(id: int, p: Vector2) -> void:

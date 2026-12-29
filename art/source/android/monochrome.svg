@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="0 0 432 432" fill="#fff">
-  <g transform="rotate(-24 216 216)">
-    <path d="M129 220a87 87 0 0 1 174 0q-87 24-174 0ZM138 255q78 17 156 0a87 87 0 0 1-156 0Z"/>
-    <path d="M117 200c-84 54 282 54 198 0" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round"/>
+  <g transform="translate(82 82) scale(.62)">
+    <path d="M92 269A134 134 0 0 1 256 90Q239 100 260 110L299 124L314 164Q323 181 333 154A134 134 0 0 1 343 174C277 222 174 257 92 269Z"/>
+    <path d="M119 311A134 134 0 0 0 350 220C286 264 190 301 119 311Z"/>
+    <path d="M66 245C35 281 48 300 100 290C176 281 284 245 358 188C391 163 400 143 365 142" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round"/>
+    <path d="M323 42L338 85L381 100L338 115L323 158L308 115L265 100L308 85Z"/>
+    <circle cx="112" cy="72" r="16"/>
+    <path d="M351 298L360 318L343 338L334 318Z"/>
   </g>
-  <circle cx="150" cy="133" r="9"/>
-  <path d="M281 101l9 24 24 9-24 9-9 24-9-24-24-9 24-9Z"/>
 </svg>

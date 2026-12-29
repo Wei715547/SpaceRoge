@@ -416,13 +416,19 @@ func _draw_boss_meter(run: Sim) -> void:
 	disc(badge,30.,INK,Color("ffae53"),2.)
 	disc(badge,25.,Color("6e234d"))
 	_crown(badge,19.)
-	txt(Vector2(442,666),Sim.BOSS_NAME,21,SUN,0.)
+	var accent := SKY if b.family == Sim.TIDE else SUN
+	txt(Vector2(442,666),run.boss_name,21,accent,0.)
 	var width := 284.
 	var start := Vector2(540,657)
 	box(Rect2(start,Vector2(width,20)),Color("42234a"),9)
 	if fill > .002:
 		var w := width*fill
-		var color := Color("ff3860").lerp(Color("ffbd7f"),.46*b.flash)
+		var base := Color("ff3860")
+		if b.family == Sim.BEETLE:
+			base = SUN if b.action == "exposed" else Color("ff6926")
+		elif b.family == Sim.TIDE:
+			base = Color("ed44b5")
+		var color := base.lerp(Color("ffbd7f"),.46*b.flash)
 		box(Rect2(start,Vector2(w,20)),color,9)
 		if w > 10.:
 			box(Rect2(start+Vector2(4,2),Vector2(w-8.,5)),Color("ff9880"),3)
@@ -431,5 +437,7 @@ func _draw_boss_meter(run: Sim) -> void:
 		ln(tick,tick+Vector2(0,20),Color(INK,.56),2.)
 	if intro:
 		txt(Vector2(865,666),"跃迁中",17,SKY)
+	elif b.action == "exposed":
+		txt(Vector2(865,666),"伤害×1.5",16,SUN)
 	else:
 		txt(Vector2(865,666),"%d%%" % ceili(hp*100.-.000001),20,MILK,.5,0,counter)
