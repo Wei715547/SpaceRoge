@@ -1,6 +1,12 @@
 extends Node
-## OpenAI Sound one-shots, edited and gain-staged offline. Debounce simultaneous impacts and
-## vary the pitch per voice so repeated shots never bend an existing tail.
+## OpenAI Sound loops and one-shots, edited and gain-staged offline.
+
+const MUSIC := {
+	"menu": preload("res://sfx/music/menu.ogg"),
+	"battle": preload("res://sfx/music/battle.ogg"),
+	"boss": preload("res://sfx/music/boss.ogg"),
+}
+const FADE_SECONDS := .65
 
 # [sample, minimum interval in ms, random pitch variation]
 const CUES := {
@@ -23,6 +29,10 @@ const CUES := {
 	"ready":   [preload("res://sfx/ready.wav"), 230, 0.0],
 }
 
+var track := ""
+var _music: Dictionary[String, AudioStreamPlayer] = {}
+var _gain: Dictionary[String, float] = {}
+var _music_volume := .5
 var _player := AudioStreamPlayer.new()
 var _rng := RandomNumberGenerator.new()
 var _last: Dictionary[String, int] = {}
@@ -37,19 +47,70 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	set_process(false)
 	if AudioServer.get_driver_name() != "Dummy" or OS.has_feature("movie"):
 		_player.play()
+		for id: String in MUSIC:
+			var voice := AudioStreamPlayer.new()
+			voice.stream = MUSIC[id]
+			voice.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+			voice.volume_linear = 0.
+			add_child(voice)
+			_music[id] = voice
+			_gain[id] = 0.
+
+
+func play_music(id: String) -> void:
+	if id == track:
+		return
+	track = id
+	if _music.is_empty():
+		return
+	if id != "" and not _music[id].playing:
+		_music[id].play()
+	set_process(true)
+
+
+func _process(dt: float) -> void:
+	# Keep the fade independent of the sliders. A second change during a
+	# transition can reverse it from the current mix without a volume jump.
+	var fading := false
+	for id: String in _music:
+		var target := 1. if id == track else 0.
+		_gain[id] = move_toward(_gain[id], target, dt / FADE_SECONDS)
+		_music[id].volume_linear = _gain[id] * _music_volume
+		if _gain[id] == 0. and _music[id].playing:
+			_music[id].stop()
+		if _gain[id] != target:
+			fading = true
+	set_process(fading)
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED:
+			for id: String in _music:
+				_music[id].stream_paused = true
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
+			for id: String in _music:
+				_music[id].stream_paused = false
 
 
 func shutdown() -> void:
 	# Give the audio thread time to release any voices still playing.
+	set_process(false)
+	for id: String in _music:
+		_music[id].stop()
 	if _player.playing:
 		_player.stop()
 		await get_tree().create_timer(0.08, true, false, true).timeout
 
 
-func set_volume(level: float) -> void:
-	_player.volume_linear = clampf(level, 0.0, 1.0)
+func set_levels(music: float, sfx: float) -> void:
+	_player.volume_linear = sfx
+	_music_volume = music
+	for id: String in _music:
+		_music[id].volume_linear = _gain[id] * music
 
 
 func play(id: String, pitch_scale := 1., gain_db := 0.) -> void:

@@ -21,7 +21,7 @@ func advance(dt: float) -> void:
 	var target := hit(game.pointer)
 	if _hover != target:
 		_hover = target
-		if _hover != "" and game.screen != game.Screen.ACTIVE:
+		if _hover not in ["","music_volume","sfx_volume"] and game.screen != game.Screen.ACTIVE:
 			game.sound.play("hover")
 	queue_redraw()
 
@@ -50,6 +50,14 @@ func _draw() -> void:
 	if not game:
 		return
 	_buttons.clear()
+	if game.audio_open:
+		_audio_settings()
+	else:
+		_draw_screen()
+	if _left > 0.:
+		_notice()
+
+func _draw_screen() -> void:
 	match game.screen:
 		game.Screen.HOME:
 			_home()
@@ -63,8 +71,6 @@ func _draw() -> void:
 			_paused()
 		game.Screen.RESULT:
 			_results(game.run)
-	if _left > 0.:
-		_notice()
 
 func _notice() -> void:
 	var y := 602.0 if game.screen == game.Screen.ACTIVE else 670.
@@ -119,7 +125,7 @@ func _home() -> void:
 	medal(Vector2(cx-86,624),16.)
 	txt(Vector2(cx-53,624),"最高分",22,ICE,0.,4)
 	txt(Vector2(cx+30,623),str(game.best),27,SUN,0.,4,counter)
-	_round_button(Vector2(1151,48),"mute","mute" if game.muted else "speaker")
+	_round_button(Vector2(1151,48),"audio","mute" if game.muted else "sliders")
 	_round_button(Vector2(1220,48),"quit","exit")
 	_wallet(Vector2(36,36),game.bank)
 	if game._can_resize():
@@ -175,8 +181,48 @@ func _overlay(r: Rect2, title: String, close := true) -> void:
 	if close:
 		_round_button(r.position+Vector2(r.size.x-42,42),"back","close",18.)
 
+func _audio_settings() -> void:
+	_overlay(Rect2(380,151,520,418),"音量设置")
+	_volume_slider(310.,"music_volume","背景音乐",game.music_volume,MINT)
+	_volume_slider(414.,"sfx_volume","音效",game.sfx_volume,SUN)
+	_mute_button(Rect2(512,473,256,54),26)
+
+func _mute_button(r: Rect2, px: int) -> void:
+	_button(r,"mute","取消静音" if game.muted else "全部静音",
+			"speaker" if game.muted else "mute",game.muted,px)
+
+func _volume_width() -> float:
+	return 500. if game.portrait else 400.
+
+func volume_at(x: float) -> float:
+	return clampf(.5 + (x-size.x*.5)/_volume_width(),0.,1.)
+
+func _volume_slider(y: float, id: String, label: String, value: float, tint: Color) -> void:
+	var width := _volume_width()
+	var x := (size.x-width)*.5
+	var radius := 22. if game.portrait else 16.
+	var px := 32 if game.portrait else 25
+	var caption_y := y-(57. if game.portrait else 42.)
+	var color := SOFT if game.muted else tint
+	icon(Vector2(x+radius,caption_y),"music" if id == "music_volume" else "speaker",radius,color)
+	txt(Vector2(x+radius*2.8,caption_y),label,px,MILK,0.)
+	txt(Vector2(x+width,caption_y),"%d%%"%roundi(value*100.),px,color,1.,0,counter)
+
+	# Leave space to grab the knob even at either end of the track.
+	var bar := Rect2(x,y-radius*.5,width,radius)
+	_buttons[id] = bar.grow(radius*1.35)
+	box(bar.grow(4.),INK,16,color if _hover == id else BORD,2)
+	box(bar,Color("2c3d74"),12)
+	if value > 0.:
+		bar.size.x *= value
+		box(bar,color,12)
+	var knob := Vector2(x+value*width,y)
+	disc(knob+Vector2.DOWN*2.,radius+3.,INK)
+	disc(knob,radius,MILK,INK,2.)
+	disc(knob,radius*.65,color)
+
 func _cycle_hint() -> String:
-	return "每轮 %s 下陨石雨，%s 首领登场" % [_clock(Sim.RAIN_START), _clock(Sim.CYCLE_TIME)]
+	return "每轮 %s 陨石雨，%s 首领战，击败后进入下一轮" % [_clock(Sim.RAIN_START), _clock(Sim.CYCLE_TIME)]
 
 func _manual() -> void:
 	_overlay(Rect2(274,32,732,646),"操作说明")
@@ -276,7 +322,7 @@ func _shop(run: Sim) -> void:
 
 func _paused() -> void:
 	_overlay(Rect2(409,111,462,490),"游戏暂停")
-	_round_button(Vector2(458,154),"mute","mute" if game.muted else "speaker",19.)
+	_round_button(Vector2(458,154),"audio","mute" if game.muted else "sliders",19.)
 	_button(Rect2(495,222,290,58),"resume","继续战斗","play",true)
 	_button(Rect2(495,309,290,58),"shop","补给站","shop")
 	_button(Rect2(495,396,290,58),"home","返回主菜单","back")

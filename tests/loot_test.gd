@@ -160,15 +160,16 @@ func _persistence() -> void:
 	var run := _isolated()
 	var back := _drop(run, "upgrade", PI)
 	var front := _drop(run, "points", .65)
-	_step(run, 90.0)
-	_check(run.bodies.size() == 2 and back.pos.is_equal_approx(Vector3.FORWARD) and front.age > Sim.GEM_LIFETIME,
+	# The shower can add meteors while both rewards are still waiting.
+	_step(run, maxf(Sim.RAIN_START, Sim.GEM_LIFETIME + 1.))
+	_check(_of_kind(run, "drop").size() == 2 and back.pos.is_equal_approx(Vector3.FORWARD) and front.age > Sim.GEM_LIFETIME,
 			"Drops outlive crystal expiry on both hemispheres")
 	_at(run, "enemy_bullet", 0.0)
 	_step(run)
 	_check(run.lives == 2 and run.bodies.has(back) and run.bodies.has(front), "Death clears threats but keeps drops")
 	run._next_drop = INF
 	run.step(PI / Sim.MOVE_SPEED, Vector2.RIGHT, Vector2.UP, false, false, false)
-	_check(run.level == 2 and run.score == 500 and run.bodies.is_empty(), "Returning across the planet collects both items")
+	_check(run.level == 2 and run.score == 500 and _of_kind(run, "drop").is_empty(), "Returning across the planet collects both items")
 	_drop(run, "upgrade", PI)
 	run.shields = 2
 	run.reset(99, 14)

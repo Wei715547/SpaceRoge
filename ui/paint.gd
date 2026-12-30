@@ -165,6 +165,15 @@ func icon(p: Vector2, kind: String, r: float, c: Color) -> void:
 			for side in [1,-1]:
 				var k := Vector2(.58,.58*side)*r
 				ln(p-k,p+k,c,r*.28)
+		"sliders":
+			for i in 3:
+				var row := p+Vector2(0,(i-1)*.61*r)
+				ln(row+Vector2.LEFT*.84*r,row+Vector2.RIGHT*.84*r,c,r*.16)
+				disc(row+Vector2.RIGHT*(.34 if i == 1 else -.34)*r,r*.25,c)
+		"music":
+			poly(p,r,[-.54,-.6,.78,-.91,.78,.42,.58,.42,.58,-.41,-.34,-.2,-.34,.66,-.54,.66],c)
+			disc(p+Vector2(-.69,.62)*r,r*.35,c)
+			disc(p+Vector2(.43,.38)*r,r*.35,c)
 		"speaker","mute":
 			poly(p,r,[-.89,-.34,-.52,-.34,0,-.77,0,.77,-.52,.34,-.89,.34],c)
 			if kind == "mute":

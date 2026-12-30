@@ -6,7 +6,10 @@ if not exist "%ENGINE%" (
     pause
     exit /b 1
 )
-if not exist "%~dp0.godot\imported\dive.ttf-*.fontdata" (
+set "NEEDS_IMPORT="
+if not exist "%~dp0.godot\imported\dive.ttf-*.fontdata" set "NEEDS_IMPORT=1"
+for %%T in (menu battle boss) do if not exist "%~dp0.godot\imported\%%T.ogg-*.oggvorbisstr" set "NEEDS_IMPORT=1"
+if defined NEEDS_IMPORT (
     "%ENGINE%" --headless --path "%~dp0." --import
     if errorlevel 1 exit /b 1
 )

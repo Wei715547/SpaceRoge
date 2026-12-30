@@ -29,8 +29,11 @@ const WINDUP_TIME := .9
 const BARRAGE_COUNT := 12
 const BARRAGE_COOLDOWN := 2.45
 const ENEMY_BULLET_SPEED := .85
-const CYCLE_TIME := 300.0
+const CYCLE_TIME := 180.0
 const HP_GROWTH_PER_CYCLE := .50
+const SPIKE_HP := 4
+const ELITE_HP := 16
+const MAX_PATROL_SPEED_BONUS := .30
 const RAIN_START := CYCLE_TIME * .5
 const RAIN_TIME := 15.0
 const RAIN_WARNING := .83
@@ -163,6 +166,7 @@ var bodies: Array[Body] = []
 var _next_rain := 0.
 var _rain_cycle := -1
 var _boss_cycle := 0
+var _boss_time := 0.0
 var _boss_volley := 0
 var _half_damage := 0
 var _passing_boss := false
@@ -207,6 +211,7 @@ func reset(seed_value: int, gems_at_start: int) -> void:
 	_next_rain = 0.
 	_rain_cycle = -1
 	_boss_cycle = 0
+	_boss_time = 0.0
 	_boss_volley = 0
 	_passing_boss = false
 	while not bodies.is_empty():
@@ -409,18 +414,24 @@ func _shoot() -> void:
 	event.emit("shoot", frame.z, 0)
 
 
+# The HUD and results use elapsed. Only wave scheduling and difficulty pause
+# at the cycle boundary, starting when the boss portal opens.
+func _wave_elapsed() -> float:
+	return _boss_cycle * CYCLE_TIME if boss else elapsed - _boss_time
+
+
 func cycle_time() -> float:
 	# Epsilon keeps integer-second boundaries stable at 60 Hz.
-	return fposmod(elapsed + .000001, CYCLE_TIME)
+	return fposmod(_wave_elapsed() + .000001, CYCLE_TIME)
 
 
 func _cycle_index() -> int:
-	return floori((elapsed + .000001) / CYCLE_TIME)
+	return floori((_wave_elapsed() + .000001) / CYCLE_TIME)
 
 
-# Apply once at spawn, using first-cycle HP at the same point in the wave.
-func _spawn_hp(base_hp: int, cycle_index: int) -> int:
-	return roundi(base_hp * (1.0 + HP_GROWTH_PER_CYCLE * cycle_index))
+# Each tier adds half the original HP, once at spawn.
+func _spawn_hp(base_hp: int, tier: int) -> int:
+	return roundi(base_hp * (1.0 + HP_GROWTH_PER_CYCLE * tier))
 
 
 func _speed_progress() -> float:
@@ -438,49 +449,34 @@ func debug_next_stage() -> void:
 	_shots.clear()
 	_enemy_shots.clear()
 	if boss:
-		# The global clock keeps ticking during the fight. Even if a long
-		# duel skipped events, preview the cycle this boss actually unlocks.
-		_boss_cycle = roundi((elapsed - boss.age) / CYCLE_TIME)
-		var start := _boss_cycle * CYCLE_TIME
-		if elapsed >= start + RAIN_START:
-			elapsed = start
-		_rain_cycle = _boss_cycle - 1
 		var defeated := boss
 		defeated.hp = 0
 		_retire(defeated)
-		boss = null
-		boss_max_hp = 0
-		_passing_boss = false
+		_resume_waves()
 		# Play the defeat effect without granting score, kills or gems.
 		event.emit("boss_defeated", defeated.pos, 0)
-		var pressure := cycle_time() / CYCLE_TIME
 		# The diagonal leaves room for both landing markers on portrait screens.
 		var axis := frame.y.rotated(frame.z, .52)
-		_spawn_patrol("spike", frame.z.rotated(axis, .76), pressure, 0., 0)
-		_spawn_patrol("elite", frame.z.rotated(axis, -.84), pressure, 0., 0)
-		_next_drop = 2.5
-		_next_elite = maxf(ELITE_START, cycle_time() + 8.)
+		_spawn_patrol("spike", frame.z.rotated(axis, .76), 0., 0., 0)
+		_spawn_patrol("elite", frame.z.rotated(axis, -.84), 0., 0., 0)
 	else:
 		var cycle := _cycle_index()
 		if cycle_time() < RAIN_START and _rain_cycle != cycle:
-			elapsed = cycle * CYCLE_TIME + RAIN_START
+			elapsed = _boss_time + cycle * CYCLE_TIME + RAIN_START
 		else:
-			elapsed = (cycle + 1) * CYCLE_TIME
+			elapsed = _boss_time + (cycle + 1) * CYCLE_TIME
 		_schedule(0.)
 	_recycle()
 
 
 func _schedule(dt: float, move := Vector2.ZERO) -> void:
+	if boss:
+		return
 	var t := cycle_time()
 	var cycle := _cycle_index()
 	if cycle > _boss_cycle and t <= dt + .000002:
 		_boss_cycle = cycle
-		if not boss:
-			_begin_boss()
-	if boss:
-		# A long duel takes precedence over new events, without queuing them.
-		if t >= RAIN_START:
-			_rain_cycle = cycle
+		_begin_boss()
 		return
 	if t >= RAIN_START and t < RAIN_START + RAIN_TIME:
 		if _rain_cycle != cycle:
@@ -576,27 +572,28 @@ func _normal_wave(dt: float, t: float) -> void:
 
 func _spawn_patrol(kind: String, pos: Vector3, pressure: float, acceleration: float, index: int) -> void:
 	var aim := frame.z.slide(pos).normalized()
+	var patrol_multiplier := 1.0 + MAX_PATROL_SPEED_BONUS * acceleration
+	var cycle := _cycle_index()
 	var b: Body
-	var base_hp: int
 	if kind == "elite":
-		b = _add(kind, pos, aim, lerpf(.26, .36, acceleration))
-		base_hp = 12 + int(pressure * 24)
+		b = _add(kind, pos, aim, .26 * patrol_multiplier)
 		b.cooldown = .35
 	elif kind == "spike":
-		b = _add(kind, pos, aim, lerpf(.34, .525, acceleration))
-		base_hp = 3 + int(pressure * 10)
+		b = _add(kind, pos, aim, .34 * patrol_multiplier)
 	else:
 		if _drops > 0:
 			aim = aim.rotated(pos, _rng.randf_range(-.62, .62))
 		b = _add(kind, pos, aim, _rng.randf_range(.16, .235) + acceleration * .07)
-		base_hp = 5 + int(pressure * 13)
+		b.hp = _spawn_hp(5 + int(pressure * 13), cycle)
 		b.glowing = _loot_rng.randf() < GLOW_CHANCE
 	if kind == "elite" or kind == "spike":
-		b.family = _cycle_index() % BOSS_NAMES.size()
+		# After the shower, use the next cycle's opening HP until the next shower.
+		var tier := cycle + int(cycle_time() >= RAIN_START + RAIN_TIME)
+		b.hp = _spawn_hp(ELITE_HP if kind == "elite" else SPIKE_HP, tier)
+		b.family = cycle % BOSS_NAMES.size()
 		if b.family != ORIGINAL:
 			# Separate the opening attacks of a paired elite wave.
 			b.cooldown = .35 + index * 1.05 if kind == "elite" else .32
-	b.hp = _spawn_hp(base_hp, _cycle_index())
 	b.warning = WARNING_TIME
 	event.emit("warning", pos, 0)
 	_drops += 1
@@ -682,7 +679,7 @@ func _begin_boss() -> void:
 	_drops = 0
 	_boss_volley = 0
 	_passing_boss = false
-	# The boss at 5:00 closes the first cycle, so it still has base HP.
+	# Each boss uses the HP multiplier of the cycle it closes.
 	boss_max_hp = _spawn_hp(BOSS_HP, _boss_cycle - 1)
 	var toward := (-frame.x + frame.y*.43).normalized()
 	var pos := (frame.z*cos(.76) + toward*sin(.76)).normalized()
@@ -1179,18 +1176,27 @@ func _break(b: Body, split: bool) -> void:
 			gem.travel(.03)
 
 
+func _resume_waves() -> void:
+	# All time beyond the completed waves belongs to boss fights, including
+	# the introduction. Start the next full cycle at this exact defeat time.
+	_boss_time = elapsed - _boss_cycle * CYCLE_TIME
+	boss = null
+	boss_max_hp = 0
+	_passing_boss = false
+	_next_drop = 2.5
+	_next_elite = ELITE_START
+
+
 func _finish_boss(b: Body) -> void:
 	# This can run inside the pellet hit loop. Only remove hostile shots,
 	# and invalidate the pending collision list before it can deal damage.
-	boss = null
+	_resume_waves()
 	bubbles.clear()
 	_enemy_shots.clear()
 	for i in range(bodies.size()-1,-1,-1):
 		if bodies[i].kind == "enemy_bullet":
 			_retire(bodies[i])
 	score += BOSS_REWARD
-	_next_drop = 2.5
-	_next_elite = maxf(ELITE_START,cycle_time()+8.)
 	for i in 24:
 		var dir := b.dir.rotated(b.pos, TAU * i / 24.)
 		var gem := _add("gem", b.pos, dir, _rng.randf_range(.36,.74))

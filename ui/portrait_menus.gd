@@ -30,8 +30,8 @@ func _home() -> void:
 	_wallet(Vector2(35,tools_y-15.),game.bank)
 	# Leave the upper right clear for the host's capsule on phones.
 	var desktop := OS.has_feature("pc") and not OS.has_feature("web")
-	var mute_x := 549. if desktop else maxf(225.,_buttons_wallet_end()+60.)
-	_round_button(Vector2(mute_x,tools_y),"mute","mute" if game.muted else "speaker",35.)
+	var audio_x := 549. if desktop else maxf(225.,_buttons_wallet_end()+60.)
+	_round_button(Vector2(audio_x,tools_y),"audio","mute" if game.muted else "sliders",35.)
 	if desktop:
 		_round_button(Vector2(646,tools_y),"quit","exit",35.)
 
@@ -82,6 +82,13 @@ func _dialog_top(title: String, height: float, close := true) -> float:
 	return y
 
 
+func _audio_settings() -> void:
+	var y := _dialog_top("音量设置",566.)
+	_volume_slider(y+211.,"music_volume","背景音乐",game.music_volume,MINT)
+	_volume_slider(y+355.,"sfx_volume","音效",game.sfx_volume,SUN)
+	_mute_button(Rect2(180,y+429,360,82),33)
+
+
 func _manual() -> void:
 	var y := _dialog_top("操作说明",1008)
 	var steps := [
@@ -110,7 +117,7 @@ func _manual() -> void:
 		var caption: String = ["得分 +%d"%Sim.POINTS_BONUS,"散弹升一级","核弹 +1","护盾挡伤并核爆"][i]
 		reward_icon(p,kind,20.)
 		txt(p+Vector2(35,0),caption,25,REWARD_COLORS[kind],0.)
-	txt(Vector2(360,y+817),_cycle_hint(),25,SUN)
+	txt(Vector2(360,y+817),_cycle_hint(),23,SUN)
 	_button(Rect2(169,y+872,382,84),"home","知道了","",true,34)
 
 
@@ -166,7 +173,7 @@ func _shop(run: Sim) -> void:
 
 func _paused() -> void:
 	var y := _dialog_top("游戏暂停",652)
-	_round_button(Vector2(104,y+68),"mute","mute" if game.muted else "speaker",35.)
+	_round_button(Vector2(104,y+68),"audio","mute" if game.muted else "sliders",35.)
 	_button(Rect2(151,y+158,418,88),"resume","继续战斗","play",true,35)
 	_button(Rect2(151,y+282,418,84),"shop","补给站","shop",false,32)
 	_button(Rect2(151,y+402,418,84),"home","返回主菜单","back",false,32)

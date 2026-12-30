@@ -38,6 +38,11 @@ var fx := Effects.new()
 var bank := START_GEMS
 var best := 0
 var muted := false
+var music_volume := .5
+var sfx_volume := 1.
+var audio_open := false
+var _slider := ""
+var _slider_owner := Joystick.NONE
 var active_run := false
 var earned := 0
 var new_record := false
@@ -57,9 +62,11 @@ func _ready() -> void:
 		bank = maxi(0, int(data.get_value("flight", "gems", START_GEMS)))
 		best = maxi(0, int(data.get_value("flight", "record", 0)))
 		muted = bool(data.get_value("options", "muted", false))
+		music_volume = clampf(float(data.get_value("options", "music_volume", music_volume)), 0., 1.)
+		sfx_volume = clampf(float(data.get_value("options", "sfx_volume", sfx_volume)), 0., 1.)
 	run.reset(randi(), bank)
 	add_child(sound)
-	sound.set_volume(0.0 if muted else 1.0)
+	_apply_volume()
 	fx.run = run
 	fx.stage = stage
 	$Interface.add_child(fx)
@@ -124,6 +131,7 @@ func _layout(tall: bool) -> void:
 	# Keep the longer axis on tall phones. Wide tablets center the same
 	# 720-unit control column without changing the combat field of view.
 	_laying_out = true
+	_release_volume(_slider_owner)
 	var win := get_window()
 	win.content_scale_size = TALL if tall else WIDE
 	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND if tall else Window.CONTENT_SCALE_ASPECT_KEEP
@@ -170,6 +178,8 @@ func _persist() -> void:
 	data.set_value("flight", "gems", bank)
 	data.set_value("flight", "record", best)
 	data.set_value("options", "muted", muted)
+	data.set_value("options", "music_volume", music_volume)
+	data.set_value("options", "sfx_volume", sfx_volume)
 	if data.save(save_path) != OK:
 		hud.notice("存档写入失败")
 	_save_at = 0.
@@ -198,6 +208,13 @@ func _switch(target: Screen) -> void:
 		hud.hide()
 		ranks.open()
 	screen = target
+	match screen:
+		Screen.ACTIVE, Screen.PAUSE, Screen.SHOP:
+			sound.play_music("boss" if run.boss else "battle")
+		Screen.EXPLODING:
+			sound.play_music("")
+		_:
+			sound.play_music("menu")
 	_clear_controls()
 	_update_cursor()
 	fx.visible = screen in [Screen.ACTIVE, Screen.PAUSE, Screen.SHOP, Screen.EXPLODING]
@@ -207,6 +224,7 @@ func _switch(target: Screen) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_release_volume(_slider_owner)
 		if screen == Screen.ACTIVE and not _closing:
 			_switch(Screen.PAUSE)
 
@@ -242,9 +260,44 @@ func test_buttons_enabled() -> bool:
 	return show_test_buttons and portrait and screen == Screen.ACTIVE and not run.over
 
 
+func _apply_volume() -> void:
+	sound.set_levels(0. if muted else music_volume, 0. if muted else sfx_volume)
+
+
+func _drag_volume(id: int, x: float) -> void:
+	if id != _slider_owner:
+		return
+	var value := roundf(hud.volume_at(x) * 100.) / 100.
+	if _slider == "music_volume":
+		music_volume = value
+	else:
+		sfx_volume = value
+	muted = false
+	_apply_volume()
+
+
+func _release_volume(id: int) -> void:
+	if _slider_owner == Joystick.NONE or id != _slider_owner:
+		return
+	if _slider == "sfx_volume":
+		sound.play("click")
+	_slider_owner = Joystick.NONE
+	_slider = ""
+	_persist()
+
+
 func action(id: String) -> void:
 	if id == "" or _closing:
 		return
+	if audio_open:
+		if id == "back":
+			_release_volume(_slider_owner)
+			audio_open = false
+			hud.enter()
+			sound.play("click")
+			return
+		if id != "mute":
+			return
 	if screen == Screen.RANKS:
 		sound.play("click")
 		if id == "back":
@@ -272,12 +325,16 @@ func action(id: String) -> void:
 	if id != "launch" and id != "mute":
 		sound.play("click")
 	match id:
+		"audio":
+			if screen in [Screen.HOME, Screen.PAUSE]:
+				audio_open = true
+				hud.enter()
 		"rotate":
 			if _can_resize():
 				_resize_preview(not portrait)
 		"mute":
 			muted = not muted
-			sound.set_volume(0.0 if muted else 1.0)
+			_apply_volume()
 			_persist()
 			if not muted:
 				sound.play("click")
@@ -340,17 +397,26 @@ func _input(ev: InputEvent) -> void:
 		if ev.pressed and not ev.canceled:
 			_press(ev.index)
 		else:
+			_release_volume(ev.index)
 			stick.release(ev.index)
 			pointer = Vector2(-100,-100)
 		return
 	if ev is InputEventScreenDrag:
-		stick.drag(ev.index,ev.position-hud.position)
+		if audio_open:
+			_drag_volume(ev.index, ev.position.x-hud.position.x)
+		else:
+			stick.drag(ev.index,ev.position-hud.position)
 		return
 	if ev is InputEventMouse:
 		pointer = ev.position - hud.position
-		if portrait and ev is InputEventMouseMotion:
-			stick.drag(Joystick.MOUSE,pointer)
+		if ev is InputEventMouseMotion:
+			if audio_open:
+				_drag_volume(Joystick.MOUSE, pointer.x)
+			elif portrait:
+				stick.drag(Joystick.MOUSE,pointer)
 	if ev is InputEventKey and ev.pressed and not ev.echo:
+		if audio_open and ev.keycode not in [KEY_ESCAPE, KEY_M, KEY_F11]:
+			return
 		match ev.keycode:
 			KEY_KP_ADD, KEY_PLUS, KEY_EQUAL, KEY_KP_MULTIPLY:
 				if OS.has_feature("editor") and not ev.is_command_or_control_pressed() and not ev.alt_pressed:
@@ -382,6 +448,7 @@ func _input(ev: InputEvent) -> void:
 			if ev.pressed:
 				_press(Joystick.MOUSE)
 			else:
+				_release_volume(Joystick.MOUSE)
 				stick.release(Joystick.MOUSE)
 				_fire = false
 		elif ev.button_index == MOUSE_BUTTON_RIGHT and ev.pressed:
@@ -390,7 +457,12 @@ func _input(ev: InputEvent) -> void:
 
 func _press(id: int) -> void:
 	var target := ranks.hit(pointer) if screen == Screen.RANKS else hud.hit(pointer)
-	if not target.is_empty():
+	if audio_open and target in ["music_volume", "sfx_volume"]:
+		if _slider_owner == Joystick.NONE:
+			_slider = target
+			_slider_owner = id
+			_drag_volume(id, pointer.x)
+	elif not target.is_empty():
 		action(target)
 	elif screen == Screen.ACTIVE:
 		if hud is PortraitHud:
@@ -404,9 +476,13 @@ func _event(id: String, pos: Vector3, value: int) -> void:
 	match id:
 		"upgrade", "nuke", "shield": sound.play("buy")
 		"points": sound.play("gem")
-		"boss_in": sound.play("charge",.54)
+		"boss_in":
+			sound.play_music("boss")
+			sound.play("charge",.54)
 		"boss_ready": sound.play("impact",.63)
-		"boss_defeated": sound.play("bomb",.74)
+		"boss_defeated":
+			sound.play_music("battle")
+			sound.play("bomb",.74)
 		"impact": sound.play(id,1.14 if value else 1.,-10. if value else 0.)
 		"barrage":
 			match value:

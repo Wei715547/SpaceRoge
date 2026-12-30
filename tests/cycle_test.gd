@@ -3,21 +3,23 @@ extends SceneTree
 
 const Sim := preload("res://game/simulation.gd")
 const DT := 1.0 / 60.0
-const CAPS := {"rock": .305, "shard": .415, "spike": .525, "elite": .36}
+const CAPS := {"rock": .305, "shard": .415, "spike": .442, "elite": .338}
 var _events: Array[String] = []
 var _failed := 0
 var _checked := 0
 
 
 func _init() -> void:
-	_check(Sim.CYCLE_TIME == 300. and Sim.RAIN_START == 150. and Sim.RAIN_TIME == 15., "Five-minute schedule")
+	_check(Sim.CYCLE_TIME == 180. and Sim.RAIN_START == 90. and Sim.RAIN_TIME == 15., "Three-minute schedule")
 	_speed_curve()
+	_patrol_health()
 	_cycle_health()
-	_phase_continuity(150.)
-	_phase_continuity(300.)
+	_phase_continuity(Sim.RAIN_START)
+	_phase_continuity(Sim.CYCLE_TIME)
 	_rain()
 	_rain_evasion()
 	_arrival_and_rings()
+	_boss_clock()
 	_combat_and_repeat()
 	print("Cycle: %d checks, %d failed" % [_checked, _failed])
 	quit(1 if _failed else 0)
@@ -71,27 +73,50 @@ func _speeds(seconds: float) -> Dictionary:
 
 
 func _speed_curve() -> void:
+	var rain_end := Sim.RAIN_START + Sim.RAIN_TIME
 	var early := _speeds(45.)
-	var before_rain := _speeds(149.)
-	var after_rain := _speeds(165.)
-	var midway := _speeds(232.5)
-	var late := _speeds(299.)
-	var next := _speeds(345.)
+	var before_rain := _speeds(Sim.RAIN_START - 1.)
+	var after_rain := _speeds(rain_end)
+	var midway := _speeds((rain_end + Sim.CYCLE_TIME) * .5)
+	var late := _speeds(Sim.CYCLE_TIME - DT)
+	var next := _speeds(Sim.CYCLE_TIME + 45.)
+	var later_peak := _speeds(4. * Sim.CYCLE_TIME - DT)
 	for kind in CAPS:
 		var base: float = early.get(kind, 0.)
 		var peak: float = late.get(kind, 0.)
 		_check(base > 0. and absf(base - before_rain.get(kind, 0.)) < .005
 				and absf(base - next.get(kind, 0.)) < .005, kind + " stays slow before rain and resets next cycle")
 		_check(absf(base - after_rain.get(kind, 0.)) < .005 and base < midway.get(kind, 0.)
-				and midway.get(kind, 0.) < peak, kind + " only accelerates gradually after 2:45")
+				and midway.get(kind, 0.) < peak, kind + " only accelerates gradually after the shower")
 		_check(peak <= CAPS[kind] + .00001 and peak > CAPS[kind] - .01,
-				kind + " accelerates toward half its previous speed cap")
+				kind + " approaches its speed cap")
+		if kind in ["spike", "elite"]:
+			_check(is_equal_approx(midway[kind], base * 1.15), kind + " gains 15% halfway through acceleration")
+			_check(absf(peak - base * 1.30) < .0001 and is_equal_approx(later_peak[kind], peak),
+					kind + " gains at most 30% with no stacking across cycles")
 	_check(Sim.MOVE_SPEED == .96 and Sim.ENEMY_BULLET_SPEED == .85, "Pilot and elite projectiles retain speed")
+
+
+func _patrol_health() -> void:
+	# Sample the first and last spawns of each phase, including the roster wrap.
+	var tiers := [Vector2i(4, 16), Vector2i(6, 24), Vector2i(8, 32), Vector2i(10, 40), Vector2i(12, 48)]
+	var rain_end := Sim.RAIN_START + Sim.RAIN_TIME
+	for cycle in 4:
+		for t in [Sim.ELITE_START, Sim.RAIN_START - DT, rain_end, Sim.CYCLE_TIME - DT]:
+			var expected: Vector2i = tiers[cycle + int(t >= rain_end)]
+			for kind in ["spike", "elite"]:
+				var run := _at(cycle * Sim.CYCLE_TIME + t)
+				run._next_drop = 0.
+				run._next_elite = 0. if kind == "elite" else INF
+				run._schedule(DT)
+				var hp := expected.y if kind == "elite" else expected.x
+				_check(not run.bodies.is_empty() and run.bodies[0].kind == kind and run.bodies[0].hp == hp,
+						"%s spawns with %d HP at %.3fs" % [kind, hp, run.elapsed])
 
 
 func _cycle_health() -> void:
 	for i in 3:
-		var offset := 300. * i
+		var offset := Sim.CYCLE_TIME * i
 		var wave := _at(offset + 1.)
 		wave._next_drop = 0.
 		_step(wave)
@@ -104,18 +129,10 @@ func _cycle_health() -> void:
 			if b.kind == "shard":
 				shards_ok = shards_ok and b.hp == 2
 		_check(shards_ok, "Fragments retain their within-cycle HP")
-		var elite := _at(offset + 60.)
-		elite._next_drop = 0.
-		_step(elite)
-		_check(elite.bodies[0].kind == "elite" and elite.bodies[0].hp == [16, 24, 32][i], "Elite HP by cycle")
-		var spike := _at(offset + 20.)
-		spike._next_drop = 0.
-		_step(spike)
-		_check(spike.bodies[0].kind == "spike" and spike.bodies[0].hp == [3, 5, 6][i], "Spike HP by cycle")
-		var rain := _at(offset + 150. - DT)
+		var rain := _at(offset + Sim.RAIN_START - DT)
 		_step(rain)
 		_check(rain.bodies[0].rain and rain.bodies[0].hp == 1, "All showers retain one-hit shards")
-		var duel := _at(offset + 300. - DT)
+		var duel := _at(offset + Sim.CYCLE_TIME - DT)
 		var kept := duel._add("rock", Vector3.RIGHT, Vector3.UP, 0.)
 		kept.hp = 2
 		_step(duel, Sim.BOSS_INTRO + .1)
@@ -137,7 +154,7 @@ func _phase_continuity(start: float) -> void:
 	var shot := run._add("enemy_bullet", Vector3.LEFT, Vector3.UP, Sim.ENEMY_BULLET_SPEED)
 	var ids := [rock.uid, spike.uid, elite.uid, shot.uid]
 	_step(run)
-	_check(run.rain_active if start == 150. else run.boss != null, "Phase starts at %s" % start)
+	_check(run.rain_active if start == Sim.RAIN_START else run.boss != null, "Phase starts at %s" % start)
 	_step(run, Sim.WINDUP_TIME + .1)
 	_check(run.bodies.has(rock) and run.bodies.has(spike) and run.bodies.has(elite) and run.bodies.has(shot)
 			and ids == [rock.uid, spike.uid, elite.uid, shot.uid], "Existing threats survive transition at %s" % start)
@@ -147,7 +164,7 @@ func _phase_continuity(start: float) -> void:
 
 
 func _rain() -> void:
-	var run := _at(150. - 1.5 * DT)
+	var run := _at(Sim.RAIN_START - 1.5 * DT)
 	run.invulnerable = 25.
 	_step(run)
 	_check(not run.rain_active, "No premature rain")
@@ -181,7 +198,7 @@ func _rain() -> void:
 				last_impact = i
 				locked = locked and b.previous.distance_to(targets[b.uid]) < .0001
 				drift += run.frame.transposed() * b.dir
-	_check(valid and not landed.is_empty(), "Only warned small meteors arrive from 2:30 to 2:45")
+	_check(valid and not landed.is_empty(), "Only warned small meteors arrive from 1:30 to 1:45")
 	_check(targets.size() >= 100 and continuous and last_impact >= 14 * 60,
 			"A dense stream of individual meteors keeps landing through the final second")
 	_check(nearby and close_count >= 25, "New warnings follow the moving pilot at close range")
@@ -198,7 +215,7 @@ func _rain() -> void:
 	for b in run.bodies:
 		if rolling.has(b.uid) and b.pos != rolling[b.uid] and run._hazards.has(b):
 			continuing += 1
-	_check(continuing > 0 and continuing == rolling.size(), "All landed meteors keep moving and colliding at 2:45")
+	_check(continuing > 0 and continuing == rolling.size(), "All landed meteors keep moving and colliding at 1:45")
 	_step(run, 4.)
 	_check(_normal_count(run) > 0, "Regular spawns resume after the shower")
 	_check(_count(run, "shard") > 0, "Rain debris coexists with the resumed ordinary waves")
@@ -229,7 +246,7 @@ func _rain_evasion() -> void:
 
 
 func _arrival_and_rings() -> void:
-	var run := _at(300. - 1.5 * DT)
+	var run := _at(Sim.CYCLE_TIME - 1.5 * DT)
 	var loot := run._add("drop", Vector3.FORWARD, Vector3.UP, 0.)
 	loot.reward = "points"
 	var gem := run._add("gem", Vector3.LEFT, Vector3.UP, 0.)
@@ -238,7 +255,7 @@ func _arrival_and_rings() -> void:
 	_step(run)
 	var boss := run.boss
 	_check(boss != null and boss.kind == "boss" and boss.warning > 0. and _events.count("boss_in") == 1,
-			"Boss introduction starts at 5:00")
+			"Boss introduction starts at 3:00")
 	if boss == null:
 		return
 	_check(run.bodies.has(loot) and run.bodies.has(gem), "Boss arrival keeps pickups")
@@ -265,16 +282,55 @@ func _arrival_and_rings() -> void:
 	run.invulnerable = 12.
 	_step(run, 8.)
 	_check(_normal_count(run) == 0 and _count(run, "boss") == 1, "No ordinary spawns during the fight")
-	run.elapsed = 449.99
+
+
+func _boss_clock() -> void:
+	var run := _at(Sim.CYCLE_TIME - DT)
+	run.invulnerable = 900.
 	_step(run)
-	_check(not run.rain_active and not _events.has("rain_start"), "A long boss fight skips overlapping rain")
-	run.elapsed = 599.99
-	_step(run)
-	_check(run.boss == boss and _events.count("boss_in") == 1, "No duplicate boss if a fight lasts another cycle")
+	for i in 2:
+		var boss := run.boss
+		if not boss:
+			_check(false, "Expected boss %d" % (i + 1))
+			return
+		var portal_time := run.elapsed
+		var duration := 75. if i == 0 else 200.
+		_step(run, duration)
+		_check(is_equal_approx(run.elapsed, portal_time + duration) and is_zero_approx(run.cycle_time()),
+				"Only total time advances during the portal and fight")
+		_check(run.boss == boss and _events.count("rain_start") == i and _events.count("boss_in") == i+1,
+				"A long duel cannot consume a shower or spawn another boss")
+		run._break(boss, false)
+		var defeated_at := run.elapsed
+		_check(run._cycle_index() == i+1 and is_zero_approx(run.cycle_time()) and run._speed_progress() == 0.,
+				"Defeat starts exactly one fresh cycle at base speed")
+		_step(run, 2.4)
+		_check(_normal_count(run) == 0, "The post-boss grace period remains intact")
+		_step(run, .2)
+		_check(_normal_count(run) == 1 and _count(run, "rock") == 1,
+				"The new cycle starts with an ordinary rock wave")
+		run.elapsed = defeated_at + Sim.RAIN_START - 2.*DT
+		_step(run)
+		_check(not run.rain_active, "No early rain after a boss")
+		_step(run)
+		_check(run.rain_active and _events.count("rain_start") == i+1 and is_equal_approx(run.elapsed, defeated_at+90.),
+				"The next shower starts 90 seconds after defeat")
+		run.elapsed = defeated_at + Sim.RAIN_START + Sim.RAIN_TIME - DT
+		_step(run)
+		_check(not run.rain_active and _events.count("rain_end") == i+1, "The shower lasts the full 15 seconds")
+		run.elapsed = defeated_at + Sim.CYCLE_TIME - 2.*DT
+		_step(run)
+		_check(run.boss == null, "No early boss after defeat")
+		_step(run)
+		_check(run.boss != null and run.boss.family == i+1 and run.boss.hp == [3600, 4800][i]
+				and is_equal_approx(run.elapsed, defeated_at+180.), "Boss timing, family and HP advance together")
+		if i == 0:
+			_check(is_equal_approx(defeated_at, 255.) and is_equal_approx(run.elapsed, 435.),
+					"Defeat at 4:15 leads to the next boss at 7:15")
 
 
 func _combat_and_repeat() -> void:
-	var run := _at(299.99)
+	var run := _at(Sim.CYCLE_TIME - DT)
 	_step(run, Sim.BOSS_INTRO + .1)
 	var boss := run.boss
 	_check(boss != null and boss.warning <= 0., "Boss becomes vulnerable")
@@ -314,19 +370,20 @@ func _combat_and_repeat() -> void:
 			and run.lives == 2 and _count(run, "enemy_bullet") == 0,
 			"Lethal shot rewards once and clears even a projectile about to hit")
 	_check(_count(run, "gem") == gems + 24, "Defeating the boss drops exactly 24 gems")
+	var defeated_at := run.elapsed
 	_step(run, 5.)
 	_check(_normal_count(run) > 0 and run.level == 7 and run.bombs == 1 and run.lives == 2,
 			"Combat resumes without resetting gear or lives")
 	run.invulnerable = 20.
-	run.elapsed = 449.99
+	run.elapsed = defeated_at + Sim.RAIN_START - DT
 	_step(run)
-	_check(run.rain_active and _events.has("rain_start"), "Rain recurs at 7:30")
+	_check(run.rain_active and _events.has("rain_start"), "Rain recurs 90 seconds after the lethal shot")
 	_step(run, Sim.RAIN_TIME)
 	# Jump to the next boss while the same shards are still in play.
 	var debris := _count(run, "shard")
-	run.elapsed = 599.99
+	run.elapsed = defeated_at + Sim.CYCLE_TIME - DT
 	_step(run)
-	_check(_events.count("boss_in") == 2 and _count(run, "boss") == 1, "Boss recurs at 10:00")
+	_check(_events.count("boss_in") == 2 and _count(run, "boss") == 1, "Boss recurs 180 seconds after the lethal shot")
 	_check(debris > 0 and _count(run, "shard") == debris, "The next boss also preserves existing shards")
 	# Isolate hull contact from the debris left by the clock jump.
 	run._clear_field(false)
@@ -337,4 +394,6 @@ func _combat_and_repeat() -> void:
 		_step(run)
 		_check(run.lives == 1 and run.boss != null, "Ordinary hull contact costs a life")
 	run.reset(1, 0)
-	_check(not run.rain_active and run.boss == null and run.bodies.is_empty(), "Reset clears all phase state")
+	_check(not run.rain_active and run.boss == null and run.bodies.is_empty()
+			and run.elapsed == 0. and is_zero_approx(run.cycle_time()) and run._cycle_index() == 0,
+			"Reset clears both clocks and all phase state")

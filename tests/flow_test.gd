@@ -203,6 +203,8 @@ func _encounter_flow(run: Sim) -> void:
 	# Nearby rocks can drop extra gems when caught in the same blast as the boss.
 	_check(not stage.tyrant.visible and not stage.portal.visible and run.boss == null
 			and _count("enemy_bullet") == 0 and _count("gem") >= 24, "Boss defeated by nuke, gems left behind")
+	_check(is_zero_approx(run.cycle_time()) and run.elapsed > Sim.CYCLE_TIME + Sim.BOSS_INTRO,
+			"A lethal nuke preserves total time and starts a fresh cycle")
 	await _display_frame()
 
 func _stage_shortcuts() -> void:
@@ -268,15 +270,16 @@ func _stage_shortcuts() -> void:
 	_check(run.boss != null and run.boss.family == Sim.ORIGINAL and run.elapsed == Sim.CYCLE_TIME,
 			"Main keyboard advances straight to the boss after a finished shower")
 
-	# A long fight can suppress the next rain and even a later boss. The
-	# preview should still offer the family directly after the defeated boss.
+	# Even a long duel must not skip a phase or rewind the total time.
 	run.invulnerable = Sim.CYCLE_TIME + 5.
 	run.step(Sim.CYCLE_TIME + 1., Vector2.ZERO, Vector2.UP, false, false, false)
+	var skipped_at := run.elapsed
 	_key(KEY_PLUS)
-	_check(run.boss == null and _first("elite") != null and _first("elite").family == Sim.BEETLE,
+	_check(run.boss == null and _first("elite") != null and _first("elite").family == Sim.BEETLE
+			and run.elapsed == skipped_at and is_zero_approx(run.cycle_time()),
 			"Skipping an extended first duel still previews the beetles")
 	_key(KEY_KP_ADD)
-	_check(run.rain_active and run.elapsed == Sim.CYCLE_TIME + Sim.RAIN_START,
+	_check(run.rain_active and is_equal_approx(run.elapsed, skipped_at + Sim.RAIN_START),
 			"The next shower remains available even after an extended duel")
 
 func _gem_shortcut() -> void:
