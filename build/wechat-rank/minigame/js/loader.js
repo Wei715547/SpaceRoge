@@ -44,7 +44,7 @@ class FakeBlob {
   }
 }
 
-const spaceRanks = createRankBridge(_api, 'YOUR_CLOUD_ENV_ID');
+const spaceRanks = createRankBridge(_api, 'spacerogue-d1g5oztmu52a88c01');
 const godotSdk = new GodotSDK();
 const _persistentWritebackEnabled = godotSdk.platform !== "tiktok";
 

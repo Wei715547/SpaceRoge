@@ -27,7 +27,7 @@
   },
   "compileType": "game",
   "libVersion": "latest",
-  "appid": "touristappid",
+  "appid": "wxe53143335bd940f3",
   "projectname": "SpaceRoge-WeChat",
   "condition": {},
   "packOptions": {
@@ -38,5 +38,6 @@
     "tabIndent": "insertSpaces",
     "tabSize": 2
   },
-  "simulatorPluginLibVersion": {}
+  "simulatorPluginLibVersion": {},
+  "isGameTourist": false
 }

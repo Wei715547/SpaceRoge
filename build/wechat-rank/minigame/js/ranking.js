@@ -6,8 +6,7 @@ export function createRankBridge(wx, env) {
   let result = "";
   let submission = "";
   let lastSubmit = Promise.resolve();
-  let lastPublish = Promise.resolve();
-  let friendBest = 0;
+  let candidate = 0;
   let context = null;
   let visible = false;
   let area = null;
@@ -36,30 +35,40 @@ export function createRankBridge(wx, env) {
     return res.result;
   }
 
-  function publishBest(score) {
-    // A history refresh and a run ending can both request a write. Compare
-    // against the last committed score after earlier writes have finished.
-    const write = lastPublish.then(() => writeBest(score));
-    lastPublish = write.catch(() => {});
-    return write;
+  function supportsOverlay() {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    const [major, minor, patch] = (info.SDKVersion || "0.0.0").split(".").map(Number);
+    return major > 3 || (major === 3 && (minor > 6 || (minor === 6 && patch >= 6)));
   }
 
-  async function writeBest(score) {
-    if (!Number.isSafeInteger(score) || score <= friendBest) return;
-    // This marker only disambiguates the current player inside the isolated
-    // canvas, including ties. It is neither an account ID nor a credential.
-    const token = Date.now().toString(36) + Math.random().toString(36).slice(2);
-    const value = JSON.stringify({
-      wxgame: { score, update_time: Math.floor(Date.now() / 1000) }, token,
-    });
-    await call(wx, "setUserCloudStorage", { KVDataList: [{ key: "space_best", value }] }, 6000);
-    friendBest = score;
+  function parkCanvas(canvas) {
+    Object.assign(canvas.style, { left: "-10px", top: "-10px", width: "1px", height: "1px" });
+  }
+
+  function openContext() {
+    if (context) return context;
+    // The first call fixes the canvas mode for this session. On older clients
+    // the offscreen context can still maintain a score without displaying it.
+    const ctx = supportsOverlay()
+      ? wx.getOpenDataContext({ sharedCanvasMode: "screenCanvas" })
+      : wx.getOpenDataContext();
+    if (ctx && ctx.canvas && ctx.canvas.style) parkCanvas(ctx.canvas);
+    context = ctx;
+    return context;
+  }
+
+  function publishBest(score) {
+    if (Number.isSafeInteger(score) && score > candidate) candidate = score;
+    if (!candidate) return;
+    // Only the open data context can compare against the player's actual
+    // stored maximum. A global leaderboard entry can be evicted at any time.
+    openContext().postMessage({ type: "best", score: candidate });
   }
 
   function hideFriends() {
     if (!context || !visible) return;
     visible = false;
-    Object.assign(context.canvas.style, { left: "-10px", top: "-10px", width: "1px", height: "1px" });
+    parkCanvas(context.canvas);
     context.postMessage({ type: "hide" });
   }
 
@@ -75,11 +84,7 @@ export function createRankBridge(wx, env) {
   }
 
   async function showFriends(id, settings) {
-    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
-    const [major, minor, patch] = (info.SDKVersion || "0.0.0").split(".").map(Number);
-    if (major < 3 || (major === 3 && (minor < 6 || (minor === 6 && patch < 6)))) {
-      return { error: "UPGRADE" };
-    }
+    if (!supportsOverlay()) return { error: "UPGRADE" };
     const scope = "scope.WxFriendInteraction";
     const auth = await call(wx, settings ? "openSetting" : "getSetting", {}, 60000);
     if (id !== sequence) return;
@@ -89,15 +94,11 @@ export function createRankBridge(wx, env) {
       catch (_) { return { error: "DENIED" }; }
     }
     await lastSubmit;
-    await lastPublish;
     if (id !== sequence) return;
-    if (!context) {
-      const ctx = wx.getOpenDataContext({ sharedCanvasMode: "screenCanvas" });
-      if (!ctx || !ctx.canvas || !ctx.canvas.style) return { error: "UPGRADE" };
-      ctx.canvas.width = 592;
-      ctx.canvas.height = 800;
-      context = ctx;
-    }
+    const ctx = openContext();
+    if (!ctx || !ctx.canvas || !ctx.canvas.style) return { error: "UPGRADE" };
+    if (ctx.canvas.width !== 592) ctx.canvas.width = 592;
+    if (ctx.canvas.height !== 800) ctx.canvas.height = 800;
     visible = true;
     layout();
     context.postMessage({ type: "show", page: 0 });
@@ -109,11 +110,12 @@ export function createRankBridge(wx, env) {
     if (id !== sequence) return;
     const board = await cloud({ action: "list", period });
     if (id !== sequence) return;
-    if (period === "all" && board.me && board.me.score > friendBest) {
-      // Repair a failed friend write in the background, without blocking the list.
-      publishBest(board.me.score).then(() => {
+    if (period === "all") {
+      // Retry delivery even when the player no longer has a global entry.
+      try {
+        publishBest(board.me && board.me.score);
         if (submission === "friend_error") submission = "done";
-      }).catch(() => {});
+      } catch (_) { /* A friend sync problem cannot block the global board. */ }
     }
     return board;
   }
@@ -123,7 +125,9 @@ export function createRankBridge(wx, env) {
       submission = "pending";
       const pending = lastSubmit.then(async () => {
         const data = await cloud({ action: "submit", score: Number(score), kills: Number(kills), seconds: Number(seconds) });
-        try { await publishBest(data.best); }
+        // Either global board may omit the player. Only send a candidate
+        // after the server has accepted this run, never from the local save.
+        try { publishBest(Math.max(score, data.best || 0, data.weekly || 0)); }
         catch (_) { return "friend_error"; }
         return "done";
       }).catch(err => {

@@ -10,7 +10,7 @@ const board = score => ({ ok: true, me: { score }, rows: [] });
 // Keep callbacks pending so the test can choose the precise order of replies.
 function setup(t) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const calls = [], writes = [], events = [], init = [], permissions = [];
+  const calls = [], events = [], init = [], permissions = [];
   const size = { windowWidth: 400, windowHeight: 800 };
   const canvas = { style: {} };
   const wx = {
@@ -18,7 +18,6 @@ function setup(t) {
       init(opts) { init.push(opts); },
       callFunction(opts) { calls.push(opts); },
     },
-    setUserCloudStorage(opts) { writes.push(opts); },
     getAppBaseInfo: () => ({ SDKVersion: "3.6.6" }),
     getWindowInfo: () => size,
     getOpenDataContext(opts) {
@@ -30,11 +29,11 @@ function setup(t) {
     wx[method] = opts => permissions.push({ method, ...opts });
   }
   const bridge = createRankBridge(wx, "mock-env");
-  return { bridge, init, calls, writes, permissions, events, canvas, size };
+  return { bridge, init, calls, permissions, events, canvas, size, wx };
 }
 
 test("wait for settlement, publish the server's all-time best, then read the week", async t => {
-  const { bridge, init, calls, writes } = setup(t);
+  const { bridge, init, calls, events, permissions, canvas } = setup(t);
   bridge.submit(200, 5, 45);
   bridge.load("week");
   await tick();
@@ -44,13 +43,12 @@ test("wait for settlement, publish the server's all-time best, then read the wee
   assert.deepEqual(calls[0].data, { action: "submit", score: 200, kills: 5, seconds: 45 });
   calls[0].success({ result: { ok: true, weekly: 300, best: 1200 } });
   await tick();
-  const [entry] = writes[0].KVDataList;
-  assert.equal(entry.key, "space_best");
-  const { wxgame, token } = JSON.parse(entry.value);
-  assert.equal(wxgame.score, 1200);
-  assert.ok(Number.isInteger(wxgame.update_time) && token);
-  writes[0].success({});
-  await tick();
+  assert.deepEqual(events, [
+    { sharedCanvasMode: "screenCanvas" }, { type: "best", score: 1200 },
+  ]);
+  assert.equal(canvas.style.width, "1px");
+  assert.equal(canvas.width, undefined);
+  assert.equal(permissions.length, 0);
   assert.equal(bridge.submission(), "done");
   assert.deepEqual(calls[1].data, { action: "list", period: "week" });
   calls[1].success({ result: board(300) });
@@ -58,11 +56,23 @@ test("wait for settlement, publish the server's all-time best, then read the wee
   assert.deepEqual(JSON.parse(bridge.take()), board(300));
   assert.equal(bridge.take(), "");
   assert.deepEqual(init, [{ env: "mock-env" }]);
-  assert.equal(writes.length, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(events.length, 2);
+});
+
+test("a valid score outside both global boards still reaches friend storage", async t => {
+  const { bridge, calls, events } = setup(t);
+  bridge.submit(300, 5, 45);
+  await tick();
+  calls[0].success({ result: { ok: true, best: 0, weekly: 0 } });
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(events.at(-1), { type: "best", score: 300 });
+  assert.equal(bridge.submission(), "done");
 });
 
 test("an obsolete response cannot overwrite the new board or publish a stale score", async t => {
-  const { bridge, calls, writes } = setup(t);
+  const { bridge, calls, events } = setup(t);
   bridge.load("all");
   await tick();
   bridge.load("week");
@@ -72,7 +82,7 @@ test("an obsolete response cannot overwrite the new board or publish a stale sco
   calls[0].success({ result: board(400) });
   await tick();
   assert.deepEqual(JSON.parse(bridge.take()), board(90));
-  assert.equal(writes.length, 0);
+  assert.deepEqual(events, []);
   bridge.load("week");
   await tick();
   bridge.close();
@@ -83,55 +93,67 @@ test("an obsolete response cannot overwrite the new board or publish a stale sco
 
 test("a failed upload never publishes and does not block subsequent retrieval", async t => {
   t.mock.method(console, "warn", () => {});
-  const { bridge, calls, writes } = setup(t);
+  const { bridge, calls, events } = setup(t);
   bridge.submit(200, 5, 45);
   bridge.load("week");
   await tick();
   calls[0].fail({ errMsg: "offline" });
   await tick();
   assert.equal(bridge.submission(), "failed");
-  assert.equal(writes.length, 0);
+  assert.deepEqual(events, []);
   calls[1].success({ result: { ok: false, error: "AUTH" } });
   await tick();
   assert.deepEqual(JSON.parse(bridge.take()), { error: "UNAVAILABLE" });
 });
 
-test("a failed friend sync is repaired from the historical board", async t => {
-  const { bridge, calls, writes } = setup(t);
+test("retry failed delivery even if a global top-list entry was evicted", async t => {
+  const { bridge, calls, events, wx } = setup(t);
+  const original = wx.getOpenDataContext;
+  wx.getOpenDataContext = () => { throw new Error("not ready"); };
   bridge.submit(200, 5, 45);
   await tick();
   calls[0].success({ result: { ok: true, best: 900 } });
   await tick();
-  writes[0].fail({ errMsg: "offline" });
-  await tick();
   assert.equal(bridge.submission(), "friend_error");
+  wx.getOpenDataContext = original;
   bridge.load("all");
   await tick();
-  calls[1].success({ result: board(900) });
+  calls[1].success({ result: board(0) });
   await tick();
-  assert.equal(JSON.parse(writes[1].KVDataList[0].value).wxgame.score, 900);
-  writes[1].success({});
-  await tick();
-  assert.deepEqual(JSON.parse(bridge.take()), board(900));
+  assert.deepEqual(events.at(-1), { type: "best", score: 900 });
+  assert.deepEqual(JSON.parse(bridge.take()), board(0));
+  assert.equal(bridge.submission(), "done");
 });
 
-test("a history repair and a better run publish serially", async t => {
-  const { bridge, calls, writes } = setup(t);
+test("history repair and later runs only pass the highest valid candidate", async t => {
+  const { bridge, calls, events } = setup(t);
   bridge.load("all");
   await tick();
   calls[0].success({ result: board(500) });
   await tick();
-  bridge.submit(900, 5, 45);
-  await tick();
-  calls[1].success({ result: { ok: true, best: 900 } });
-  await tick();
-  assert.equal(writes.length, 1);
-  writes[0].success({});
-  await tick();
-  assert.deepEqual(writes.map(w => JSON.parse(w.KVDataList[0].value).wxgame.score), [500, 900]);
-  writes[1].success({});
-  await tick();
+  for (const score of [900, 200]) {
+    bridge.submit(score, 5, 45);
+    await tick();
+    calls.at(-1).success({ result: { ok: true, best: score } });
+    await tick();
+  }
+  assert.deepEqual(events.slice(1).map(m => m.score), [500, 900, 900]);
+  assert.equal(calls.length, 3);
   assert.equal(bridge.submission(), "done");
+});
+
+test("older clients can post their score without opening a visible friend canvas", async t => {
+  const { bridge, calls, events, wx, permissions } = setup(t);
+  wx.getAppBaseInfo = () => ({ SDKVersion: "3.6.5" });
+  bridge.submit(200, 5, 45);
+  await tick();
+  calls[0].success({ result: { ok: true, best: 200 } });
+  await tick();
+  bridge.load("friends");
+  await tick();
+  assert.deepEqual(JSON.parse(bridge.take()), { error: "UPGRADE" });
+  assert.deepEqual(events, [undefined, { type: "best", score: 200 }]);
+  assert.deepEqual(permissions, []);
 });
 
 test("respect denial and ignore authorization granted after the board closed", async t => {

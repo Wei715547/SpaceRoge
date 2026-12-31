@@ -12,11 +12,22 @@
       "outputPath": ""
     },
     "swc": true,
-    "enhance": true
+    "enhance": true,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false
   },
   "compileType": "game",
   "libVersion": "latest",
-  "appid": "touristappid",
+  "appid": "wxe53143335bd940f3",
   "projectname": "SpaceRoge-Ranking",
   "condition": {},
   "packOptions": {
@@ -28,5 +39,7 @@
     "tabSize": 2
   },
   "cloudfunctionRoot": "cloudfunctions/",
-  "miniprogramRoot": "minigame/"
+  "miniprogramRoot": "minigame/",
+  "simulatorPluginLibVersion": {},
+  "isGameTourist": false
 }

@@ -48,11 +48,11 @@ func finish(score: int, kills: int, seconds: float, practice: bool) -> void:
 func status_text() -> String:
 	if _status == "pending" or _status == "friend_error":
 		match bridge.submission():
-			"done": _status = "成绩已同步"
+			"done": _status = "全服成绩已提交"
 			"failed": _status = "本局未能上传，最高分已保存在本机"
 			"friend_error":
 				_status = "friend_error"
-				return "全服榜已同步，查看历史总榜可重试好友同步"
+				return "全服成绩已提交，查看历史总榜可重试好友同步"
 			_: return "正在同步成绩…"
 	return _status
 

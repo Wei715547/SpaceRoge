@@ -8,6 +8,10 @@ const SOFT = "#a8bfeb";
 const MEDALS = ["#ffda49", "#d5ecff", "#ffac77"];
 let ctx, board;
 const images = new Map();
+// These survive page changes and hide/show, independent of the canvas.
+let candidate = 0;
+let confirmed = 0;
+let saving = null;
 
 function record(user) {
   if (!user || !Array.isArray(user.KVDataList)) return null;
@@ -32,7 +36,10 @@ function rank(friends, mine) {
   let self = null;
   if (mine) {
     self = mine.token && players.find(p => p.token === mine.token);
-    if (!self) {
+    if (self) {
+      // The friend's view of a just-published score may lag the personal KV.
+      self.score = Math.max(self.score, mine.score);
+    } else {
       self = { ...mine, name: "我" };
       players.push(self);
     }
@@ -164,10 +171,45 @@ function draw() {
   row(self, 753, true);
 }
 
-function read(method) {
+function request(method, data = { keyList: [KEY] }) {
   return new Promise((resolve, reject) => {
-    wx[method]({ keyList: [KEY], success: resolve, fail: reject });
+    wx[method]({ ...data, success: resolve, fail: reject });
   });
+}
+
+async function saveBest() {
+  while (candidate > confirmed) {
+    // The global top list can forget a player. Even on a fresh install,
+    // compare against their own WeChat record before each possible write.
+    const mine = await request("getUserCloudStorage");
+    const previous = record(mine);
+    if (!mine || !Array.isArray(mine.KVDataList) ||
+        (!previous && mine.KVDataList.some(item => item && item.key === KEY))) {
+      throw new Error("Cannot verify existing friend score");
+    }
+    if (previous) confirmed = Math.max(confirmed, previous.score);
+    if (candidate <= confirmed) return;
+    // Keep the marker stable when the two read APIs see different revisions.
+    const token = (previous && previous.token) ||
+      Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const score = candidate;
+    const value = JSON.stringify({
+      wxgame: { score, update_time: Math.floor(Date.now() / 1000) }, token,
+    });
+    await request("setUserCloudStorage", { KVDataList: [{ key: KEY, value }] });
+    confirmed = score;
+  }
+}
+
+function publish(score) {
+  if (!Number.isSafeInteger(score) || score <= 0) return;
+  candidate = Math.max(candidate, score);
+  if (saving || candidate <= confirmed) return;
+  // Never start another write until WeChat resolves this one. On failure,
+  // retain the maximum for the next settlement or history request.
+  saving = saveBest().catch(() => {
+    console.warn("[spaceRank] friend score sync deferred");
+  }).then(() => { saving = null; });
 }
 
 function clear() {
@@ -191,16 +233,22 @@ function show(page) {
     draw();
   };
   state.timer = setTimeout(fail, 12000);
-  Promise.all([read("getFriendCloudStorage"), read("getUserCloudStorage")])
-    .then(([result, mine]) => {
-      if (state !== board) return;
-      clearTimeout(state.timer);
-      Object.assign(state, rank(result.data, record(mine)), { message: "" });
-      draw();
-    }).catch(fail);
+  async function fetchBoard() {
+    if (saving) await saving;
+    if (state !== board) return;
+    const [result, mine] = await Promise.all([
+      request("getFriendCloudStorage"), request("getUserCloudStorage"),
+    ]);
+    if (state !== board) return;
+    clearTimeout(state.timer);
+    Object.assign(state, rank(result.data, record(mine)), { message: "" });
+    draw();
+  }
+  fetchBoard().catch(fail);
 }
 
-wx.onMessage(({ type, page }) => {
+wx.onMessage(({ type, page, score }) => {
+  if (type === "best") return publish(score);
   if (type === "hide") return clear();
   if (type === "show") return show(Number.isInteger(page) ? page : 0);
   if (!board) return;

@@ -107,6 +107,10 @@ func _flow() -> void:
 	await _tap("prev")
 	await _tap("all")
 	_check(board.period == "all" and board.page == 0, "Switch to lifetime")
+	board._request("all")
+	wx.response = '{"ok":true,"rows":[],"me":{"rank":0,"score":0,"avatar":1,"name":"test"}}'
+	await _frame()
+	_check(board.state == "ready" and board.me.rank == 0 and game.best == 5000, "Off board retains the local record")
 	await _tap("friends")
 	_check(board.state == "DENIED" and Rect2(0,0,1,1).encloses(wx.area), "Friend canvas bounds")
 	await _tap("settings")
